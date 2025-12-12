@@ -40,7 +40,7 @@ footer::after {
     top: 0;
     left: 0;
     right: 0;
-    content: "&copy; host-b Agencia Interactiva";
+    content: "© host-b Agencia Interactiva";
     text-align: center;
     color: #8b949e;
 }
