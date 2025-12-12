@@ -42,7 +42,8 @@ certificatesResolvers:
   le:
     acme:
       tlsChallenge: {}
-      #email: "" # <-- injected with env variable in docker-compose
+      email: "my@email.com"
+      caServer: "https://acme-staging-v02.api.letsencrypt.org/directory"
       storage: "/acme.json"
 
 tls:
