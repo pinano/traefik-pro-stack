@@ -168,6 +168,26 @@ if [ "$input_env" = "local" ]; then
     echo ""
     echo "🏠 Local environment selected: applying streamlined development setup."
 
+    # Pre-flight: 'make start' needs mkcert on the host to generate the local
+    # certificates. Warn now instead of failing mid-deployment later.
+    if ! command -v mkcert >/dev/null 2>&1 && [ ! -f "config/traefik/certs-local-dev/local-cert.pem" ]; then
+        echo ""
+        echo "   ⚠️  WARNING: 'mkcert' is not installed on this host and no local certificates were found."
+        echo "      'make start' will abort when trying to generate the local TLS certificates."
+        echo "      Install mkcert first and run 'mkcert -install' to trust its local CA:"
+        if command -v apt-get >/dev/null 2>&1; then
+            echo "         👉 Debian/Ubuntu: sudo apt-get update && sudo apt-get install -y mkcert libnss3-tools"
+        elif command -v dnf >/dev/null 2>&1; then
+            echo "         👉 Fedora: sudo dnf install -y mkcert"
+        elif command -v pacman >/dev/null 2>&1; then
+            echo "         👉 Arch: sudo pacman -S mkcert"
+        elif command -v brew >/dev/null 2>&1; then
+            echo "         👉 macOS: brew install mkcert"
+        else
+            echo "         👉 Binaries & docs: https://github.com/FiloSottile/mkcert#installation"
+        fi
+    fi
+
     # 1. Core domain & Dashboard configuration
     prompt_val "DOMAIN" "Core domain (e.g. localhost)" "localhost"
     prompt_val "DASHBOARD_SUBDOMAIN" "Dashboard Subdomain (e.g. 'dashboard')" "dashboard"
