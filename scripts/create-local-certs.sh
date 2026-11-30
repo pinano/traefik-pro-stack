@@ -50,7 +50,18 @@ DOMAINS=$(echo "$ALL_DOMAINS" | tr '[:space:]' '\n' | grep -v '^$' | sort -u | t
 
 # Check if mkcert is installed
 if ! command -v mkcert &> /dev/null; then
-    echo "❌ Error: 'mkcert' is not installed. Please install it first (e.g., brew install mkcert)."
+    echo "❌ Error: 'mkcert' is not installed. Please install it first and run 'mkcert -install' to trust its local CA:"
+    if command -v apt-get &> /dev/null; then
+        echo "   👉 Debian/Ubuntu: sudo apt-get update && sudo apt-get install -y mkcert libnss3-tools"
+    elif command -v dnf &> /dev/null; then
+        echo "   👉 Fedora: sudo dnf install -y mkcert"
+    elif command -v pacman &> /dev/null; then
+        echo "   👉 Arch: sudo pacman -S mkcert"
+    elif command -v brew &> /dev/null; then
+        echo "   👉 macOS: brew install mkcert"
+    else
+        echo "   👉 Binaries & docs: https://github.com/FiloSottile/mkcert#installation"
+    fi
     exit 1
 fi
 

@@ -16,6 +16,25 @@ if [ "$TRAEFIK_ACME_ENV_TYPE" == "local" ]; then
             echo "   👉 Please run 'make certs-create-local' on your host first."
             exit 1
         else
+            # Pre-flight: fail fast with actionable instructions instead of failing
+            # mid-startup inside create-local-certs.sh (subprocess error under set -e
+            # triggers the generic ERR trap in start.sh = cryptic message).
+            if ! command -v mkcert >/dev/null 2>&1; then
+                echo "   ❌ ERROR: Local certificates are missing in $CERTS_DIR and 'mkcert' is not installed."
+                echo "      Install mkcert first and run 'mkcert -install' to trust its local CA:"
+                if command -v apt-get >/dev/null 2>&1; then
+                    echo "         👉 Debian/Ubuntu: sudo apt-get update && sudo apt-get install -y mkcert libnss3-tools"
+                elif command -v dnf >/dev/null 2>&1; then
+                    echo "         👉 Fedora: sudo dnf install -y mkcert"
+                elif command -v pacman >/dev/null 2>&1; then
+                    echo "         👉 Arch: sudo pacman -S mkcert"
+                elif command -v brew >/dev/null 2>&1; then
+                    echo "         👉 macOS: brew install mkcert"
+                else
+                    echo "         👉 Binaries & docs: https://github.com/FiloSottile/mkcert#installation"
+                fi
+                exit 1
+            fi
             if [ -f "./scripts/create-local-certs.sh" ]; then
                 [ -w "./scripts/create-local-certs.sh" ] && chmod +x ./scripts/create-local-certs.sh
                 ./scripts/create-local-certs.sh
