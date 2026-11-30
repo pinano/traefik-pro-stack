@@ -103,6 +103,8 @@ If you are developing locally on your machine, simply run:
 make start
 ```
 
+> **Prerequisite (local only)**: local TLS certificates are generated with [`mkcert`](https://github.com/FiloSottile/mkcert), which must be installed on the host. If it is missing and no local certificates exist yet, `make start` aborts with install instructions before booting anything: `sudo apt install mkcert libnss3-tools` (Debian/Ubuntu) · `sudo dnf install mkcert` (Fedora) · `sudo pacman -S mkcert` (Arch) · `brew install mkcert` (macOS). Run `mkcert -install` once afterwards to trust the local CA.
+
 If `.env` does not exist, `make start` automatically triggers the setup wizard:
 1. Select **`local`** environment (press Enter).
 2. Set your core domain (`localhost` by default) and dashboard admin credentials.

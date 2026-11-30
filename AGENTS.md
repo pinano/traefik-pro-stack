@@ -91,6 +91,8 @@ make start
 
 If `.env` does not exist, `make start` will automatically prompt for the environment (`local`), configure your core domain and dashboard credentials, disable heavy background services (CrowdSec, Grafana, Watchdog, Backrest, etc.), generate local TLS certificates, and boot the stack immediately.
 
+> **Prerequisite (local only)**: local TLS certificates require [`mkcert`](https://github.com/FiloSottile/mkcert) on the host. If it is missing and no local certificates exist yet, startup aborts early with per-OS install instructions; `make init` warns about it at setup time.
+
 ### Production / Staging: In 3 Commands
 
 ```bash
