@@ -4,7 +4,7 @@ services:
   #  TRAEFIK (Edge Router)
   # ===========================
   traefik:
-    image: traefik:v3.7.19
+    image: traefik:v3.8.0
     restart: always
     depends_on:
       crowdsec:
@@ -60,7 +60,7 @@ services:
           cpus: '0.10'
           memory: 1G
         limits:
-          memory: 2G
+          memory: 3G
     logging:
       driver: "json-file"
       options:
@@ -71,7 +71,7 @@ services:
   #  ERROR PAGES (Per-domain fallback & 502-504 maintenance page)
   # ===========================
   error-pages:
-    image: nginx:1.31.9-alpine3.24-slim
+    image: nginx:1.31.10-alpine3.24-slim
     restart: always
     environment:
       - NGINX_ENTRYPOINT_WORKER_PROCESSES_AUTOTUNE=1
