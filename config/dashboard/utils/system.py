@@ -358,6 +358,11 @@ def _extract_hostname(val):
         return urlparse(to_parse).hostname or val
     return val
 
+def is_localhost_domain(domain):
+    """Returns True for 'localhost' or any '*.localhost' subdomain (RFC 6761)."""
+    hostname = _extract_hostname(domain).rstrip('.').lower()
+    return hostname == 'localhost' or hostname.endswith('.localhost')
+
 def resolve_domain(domain):
     domain = _extract_hostname(domain)
     if not domain:

@@ -121,12 +121,23 @@ set +a
 CURRENT_UID=$(id -u)
 CURRENT_GID=$(id -g)
 if [ "${HOST_UID:-}" != "$CURRENT_UID" ] || [ "${HOST_GID:-}" != "$CURRENT_GID" ]; then
-    if grep -q "^HOST_UID=" "$ENV_FILE" && grep -q "^HOST_GID=" "$ENV_FILE"; then
-        sed -i "s/^HOST_UID=.*/HOST_UID=$CURRENT_UID/" "$ENV_FILE"
-        sed -i "s/^HOST_GID=.*/HOST_GID=$CURRENT_GID/" "$ENV_FILE"
-    else
-        printf 'HOST_UID=%s\nHOST_GID=%s\n' "$CURRENT_UID" "$CURRENT_GID" >> "$ENV_FILE"
-    fi
+    python3 -c '
+import re, sys
+env_file, uid, gid = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(env_file, "r+", encoding="utf-8") as f:
+    content = f.read()
+    for var, val in (("HOST_UID", uid), ("HOST_GID", gid)):
+        pat = re.compile(rf"^{re.escape(var)}=.*$", re.M)
+        if pat.search(content):
+            content = pat.sub(lambda _: f"{var}={val}", content, count=1)
+        else:
+            if content and not content.endswith("\n"):
+                content += "\n"
+            content += f"{var}={val}\n"
+    f.seek(0)
+    f.write(content)
+    f.truncate()
+' "$ENV_FILE" "$CURRENT_UID" "$CURRENT_GID"
     chmod 600 "$ENV_FILE"
     export HOST_UID="$CURRENT_UID" HOST_GID="$CURRENT_GID"
     echo "   ✅ HOST_UID/HOST_GID set to $CURRENT_UID:$CURRENT_GID (container user matching)."

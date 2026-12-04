@@ -77,3 +77,40 @@ def test_validate_env_missing_keys(tmp_path):
     
     assert result.returncode == 1, "Script should have failed due to missing keys"
     assert "MISSING_KEY" in result.stdout
+
+
+def test_env_sync_host_uid_gid_inplace_no_sed_i(tmp_path):
+    """
+    Ensures 01-env-sync.sh avoids GNU-only `sed -i` (which breaks on macOS BSD sed)
+    and updates HOST_UID/HOST_GID in-place without changing .env's inode.
+    """
+    sync_script = Path(__file__).resolve().parents[2] / 'scripts' / 'init.d' / '01-env-sync.sh'
+    script_text = sync_script.read_text(encoding='utf-8')
+    assert 'sed -i' not in script_text
+
+    start = script_text.index('if [ "${HOST_UID:-}" != "$CURRENT_UID" ]')
+    end = script_text.index('\n# =============================================================================\n# VALIDATION:', start)
+    snippet = script_text[start:end]
+
+    env_file = tmp_path / '.env'
+    env_file.write_text('SECRET_KEY=abc&def/123\nHOST_UID=1000\n', encoding='utf-8')
+    inode_before = env_file.stat().st_ino
+
+    cmd = (
+        f'ENV_FILE="{env_file}"\n'
+        'CURRENT_UID=501\n'
+        'CURRENT_GID=20\n'
+        'HOST_UID=1000\n'
+        'HOST_GID=""\n'
+        + snippet
+    )
+    res = subprocess.run(['bash', '-e', '-c', cmd], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert env_file.stat().st_ino == inode_before
+
+    updated = env_file.read_text(encoding='utf-8')
+    assert 'SECRET_KEY=abc&def/123' in updated
+    assert updated.count('HOST_UID=') == 1
+    assert 'HOST_UID=501' in updated
+    assert updated.count('HOST_GID=') == 1
+    assert 'HOST_GID=20' in updated

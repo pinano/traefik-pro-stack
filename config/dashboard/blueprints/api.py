@@ -8,7 +8,7 @@ from flask import Blueprint, request, jsonify, Response
 from blueprints.auth import login_required
 from extensions import limiter
 from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE
-from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, get_ssl_status_map, redact_secrets
+from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets
 from utils.csv_manager import read_csv, write_csv, read_captcha_csv, write_captcha_csv, validate_domain_data, validate_captcha_data, get_root_domain
 from utils.csv_manager import TURNSTILE_SITE_KEY_RE, TURNSTILE_SECRET_KEY_RE, HCAPTCHA_SITE_KEY_RE, HCAPTCHA_SECRET_KEY_RE, RECAPTCHA_KEY_RE
 
@@ -270,8 +270,18 @@ def api_services():
         log.error(f"Error getting external services: {e}")
         return jsonify([])
 
+def _resolve_for_check(target, expected_ip):
+    if TRAEFIK_ACME_ENV_TYPE == 'local' and is_localhost_domain(target):
+        return expected_ip
+    resolved = resolve_domain(target)
+    if not resolved and TRAEFIK_ACME_ENV_TYPE == 'local' and check_host_file(target):
+        return expected_ip
+    return resolved
+
 def _resolve_expected_ip():
     host_domain = f"{DASHBOARD_SUBDOMAIN}.{DOMAIN}"
+    if TRAEFIK_ACME_ENV_TYPE == 'local' and is_localhost_domain(host_domain):
+        return '127.0.0.1', None
     expected_ip = resolve_domain(host_domain)
     if not expected_ip:
         if TRAEFIK_ACME_ENV_TYPE == 'local':
@@ -299,25 +309,19 @@ def _check_single_domain(entry, expected_ip, services):
         result['domain'] = {'status': 'error', 'message': 'Empty domain'}
         result['status'] = 'mismatch'
     else:
-        actual_ip = resolve_domain(domain_to_check)
+        actual_ip = _resolve_for_check(domain_to_check, expected_ip)
         if not actual_ip:
-            if TRAEFIK_ACME_ENV_TYPE == 'local' and check_host_file(domain_to_check):
-                actual_ip = expected_ip
-            else:
-                result['domain'] = {'status': 'error', 'message': 'Resolution failed'}
-                result['status'] = 'mismatch'
+            result['domain'] = {'status': 'error', 'message': 'Resolution failed'}
+            result['status'] = 'mismatch'
         elif actual_ip != expected_ip:
             result['domain'] = {'status': 'mismatch', 'expected': expected_ip, 'actual': actual_ip}
             result['status'] = 'mismatch'
 
     if redirection_to_check:
-        redir_ip = resolve_domain(redirection_to_check)
+        redir_ip = _resolve_for_check(redirection_to_check, expected_ip)
         if not redir_ip:
-            if TRAEFIK_ACME_ENV_TYPE == 'local' and check_host_file(redirection_to_check):
-                redir_ip = expected_ip
-            else:
-                result['redirection'] = {'status': 'error', 'message': 'Resolution failed'}
-                result['status'] = 'mismatch'
+            result['redirection'] = {'status': 'error', 'message': 'Resolution failed'}
+            result['status'] = 'mismatch'
         elif redir_ip != expected_ip:
             result['redirection'] = {'status': 'mismatch', 'expected': expected_ip, 'actual': redir_ip}
             result['status'] = 'mismatch'
@@ -328,13 +332,10 @@ def _check_single_domain(entry, expected_ip, services):
         root_domain = get_root_domain(domain_to_check)
         if root_domain:
             anubis_full_domain = f"{anubis_subdomain}.{root_domain}"
-            anubis_ip = resolve_domain(anubis_full_domain)
+            anubis_ip = _resolve_for_check(anubis_full_domain, expected_ip)
             if not anubis_ip:
-                if TRAEFIK_ACME_ENV_TYPE == 'local' and check_host_file(anubis_full_domain):
-                    anubis_ip = expected_ip
-                else:
-                    result['anubis'] = {'status': 'error', 'message': f'Resolution failed for {anubis_full_domain}'}
-                    result['status'] = 'mismatch'
+                result['anubis'] = {'status': 'error', 'message': f'Resolution failed for {anubis_full_domain}'}
+                result['status'] = 'mismatch'
             elif anubis_ip != expected_ip:
                 result['anubis'] = {'status': 'mismatch', 'expected': expected_ip, 'actual': anubis_ip}
                 result['status'] = 'mismatch'
