@@ -69,22 +69,54 @@ discovery.relabel "docker_logs" {
         regex         = "(.+)"
         target_label  = "service"
     }
+
+    // Drop noisy self-monitoring and socket-proxy containers before tailing
+    rule {
+        source_labels = ["container"]
+        regex         = ".*(alloy|loki|grafana|dozzle|watchdog|socket-proxy).*"
+        action        = "drop"
+    }
+
+    // Map container ID to its JSON log file on disk (mounted read-only at /var/lib/docker/containers)
+    rule {
+        source_labels = ["__meta_docker_container_id"]
+        regex         = "(.+)"
+        target_label  = "__path__"
+        replacement   = "/var/lib/docker/containers/${1}/${1}-json.log"
+    }
 }
 
-// 4. Log Ingestion (Input)
-loki.source.docker "default" {
-    host       = "tcp://docker-socket-proxy:2375"
-    targets    = discovery.relabel.docker_logs.output
-    forward_to = [loki.process.pipelines.receiver]
+// 4. Log Ingestion (Input — direct json-file tailing via inotify)
+// Reading /var/lib/docker/containers/<id>/<id>-json.log directly avoids
+// long-lived HTTP log streams through docker-socket-proxy (HAProxy idle
+// timeouts -> unexpected EOF -> inclusive `since` replay -> 400 timestamp too old).
+// local.file_match silently skips containers without a json-file log (e.g. driver=none).
+local.file_match "docker_files" {
+    path_targets = discovery.relabel.docker_logs.output
+}
+
+loki.source.file "docker_logs" {
+    targets       = local.file_match.docker_files.targets
+    forward_to    = [loki.process.pipelines.receiver]
+    tail_from_end = true
 }
 
 // 5. Log Processing (Pipelines)
 loki.process "pipelines" {
 
-    // 5.1 Drop noise: Remove self-monitoring logs and tools
+    // 5.1 Unpack Docker JSON log envelope (message, stream, nanosecond timestamp)
+    stage.docker {}
+
+    // Drop high-cardinality file path label added by loki.source.file
+    stage.label_drop {
+        values = ["filename"]
+    }
+
+    // Drop entries older than Loki's 168h retention window (1h safety margin)
+    // BEFORE running multiline, JSON parsing, and regex stages.
     stage.drop {
-        expression = ".*(alloy|loki|grafana|dozzle|watchdog).*"
-        source     = "container"
+        older_than          = "167h"
+        drop_counter_reason = "too_old"
     }
 
     // 5.2 Decolorize: strip ANSI escape codes from logs
@@ -334,6 +366,12 @@ loki.process "pipelines" {
         }
     }
 
+    // Final guard: drop entries whose parsed payload timestamp exceeds Loki's 168h window
+    stage.drop {
+        older_than          = "167h"
+        drop_counter_reason = "too_old"
+    }
+
     // Send to final output
     forward_to = [loki.write.local.receiver]
 }
@@ -354,8 +392,9 @@ local.file_match "apache_host_logs" {
 
 // 7. Read Apache log files
 loki.source.file "apache_host" {
-    targets    = local.file_match.apache_host_logs.targets
-    forward_to = [loki.process.apache_host.receiver]
+    targets       = local.file_match.apache_host_logs.targets
+    forward_to    = [loki.process.apache_host.receiver]
+    tail_from_end = true
 }
 
 // 8. Process Apache host logs
@@ -446,6 +485,12 @@ loki.process "apache_host" {
                 pid       = "pid",
             }
         }
+    }
+
+    // Drop Apache log lines older than Loki's 168h retention window
+    stage.drop {
+        older_than          = "167h"
+        drop_counter_reason = "too_old"
     }
 
     forward_to = [loki.write.local.receiver]
