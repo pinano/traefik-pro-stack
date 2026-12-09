@@ -304,6 +304,7 @@ make shell crowdsec   # Open a shell in a container
 make validate         # Validate .env for errors
 make crowdsec-decisions   # List active bans
 make crowdsec-unban 1.2.3.4
+make crowdsec-whitelist   # Manage CrowdSec IP whitelist (interactive / list / add / remove)
 make crowdsec-db-stats    # Show CrowdSec PostgreSQL DB size, rows, and connections
 make crowdsec-db-shell    # Interactive psql terminal in the CrowdSec DB
 make certs-info       # Certificate status summary
