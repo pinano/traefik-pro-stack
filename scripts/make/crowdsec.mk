@@ -51,6 +51,16 @@ crowdsec-ban: ## Ban an IP address manually (usage: make crowdsec-ban 1.2.3.4)
 		$(call check_service,crowdsec,cscli decisions add --ip $$ip --reason 'manual ban'); \
 	done
 
+##@help crowdsec-whitelist
+## Manages CrowdSec whitelisted IPs/CIDRs (.env, ip-whitelist.yaml, Traefik config & live reload).
+## - Interactive menu: make crowdsec-whitelist
+## - List entries:     make crowdsec-whitelist list
+## - Add IP/CIDR:      make crowdsec-whitelist add 1.2.3.4 10.20.30.0/24
+## - Remove IP/CIDR:   make crowdsec-whitelist remove 1.2.3.4
+.PHONY: crowdsec-whitelist
+crowdsec-whitelist: ## Manage CrowdSec IP whitelist (interactive, list, add, remove)
+	@$(PYTHON) scripts/crowdsec-whitelist.py $(SERVICE_ARGS)
+
 
 ##@help crowdsec-appsec
 ## Shows the status of the CrowdSec AppSec WAF, including loaded rules, virtual patches, and payload inspection metrics.
