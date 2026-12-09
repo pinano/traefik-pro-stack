@@ -378,6 +378,55 @@ def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
     assert 'crowdsec-check-assets' not in assets_router['middlewares']
 
 
+def test_generate_config_assets_crowdsec_with_captcha(tmp_path):
+    """
+    Tests that domains with CAPTCHA keys use a domain-specific lightweight
+    assets middleware (AppSec disabled, CAPTCHA enabled) so solved CAPTCHAs
+    are honored for static assets instead of returning 403.
+    """
+    (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+    (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+
+    (tmp_path / 'domains.csv').write_text(
+        "domain, redirection, docker_service\n"
+        "sub.example.com, , web-app\n"
+        "other.org, , web-app\n"
+    )
+    (tmp_path / 'config' / 'crowdsec' / 'captcha_keys.csv').write_text(
+        "# root_domain, provider, site_key, secret_key\n"
+        "example.com, turnstile, site-123, secret-456\n"
+    )
+
+    env = os.environ.copy()
+    env['CROWDSEC_LAPI_KEY'] = 'test-key'
+    env['REDIS_PASSWORD'] = 'test-pass'
+    env['CROWDSEC_ENABLE'] = 'true'
+
+    result = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert result.returncode == 0, f"Script failed: {result.stderr}"
+
+    routers_yaml = tmp_path / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml'
+    with open(routers_yaml, 'r') as f:
+        config = yaml.safe_load(f)
+
+    middlewares = config['http']['middlewares']
+    assert middlewares['crowdsec-check-example-com']['plugin']['crowdsec']['crowdsecAppsecEnabled'] is True
+
+    assets_captcha_plugin = middlewares['crowdsec-check-assets-example-com']['plugin']['crowdsec']
+    assert assets_captcha_plugin['crowdsecAppsecEnabled'] is False
+    assert assets_captcha_plugin['captchaProvider'] == 'turnstile'
+    assert assets_captcha_plugin['captchaSiteKey'] == 'site-123'
+
+    sub_assets_router = config['http']['routers']['static-assets-sub-example-com']
+    sub_mw = sub_assets_router['middlewares']
+    assert 'crowdsec-check-assets-example-com' in sub_mw
+    assert 'crowdsec-check-assets' not in sub_mw
+    assert sub_mw.index('crowdsec-check-assets-example-com') < sub_mw.index('security-headers')
+
+    other_assets_router = config['http']['routers']['static-assets-other-org']
+    assert 'crowdsec-check-assets' in other_assets_router['middlewares']
+
+
 def test_anubis_policy_no_spoofable_ua_allow():
     """
     Guards against reintroducing user_agent_regex ALLOW rules in the Anubis
@@ -533,8 +582,3 @@ def test_generate_config_fallback_and_error_pages(tmp_path):
     # Pure redirect domain (noop) must not get error-pages or fallback router
     assert 'error-pages' not in routers['router-old-example-com']['middlewares']
     assert 'fallback-old-example-com' not in routers
-
-
-
-
-
