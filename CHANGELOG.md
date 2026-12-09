@@ -1,3 +1,12 @@
+## v2026.12.09 (2026-12-09)
+
+- feat: add domain-specific CAPTCHA support for static assets middleware and update service images (c0c5ad9)
+- refactor: migrate docker log ingestion to file tailing and add retention guards with unit tests (6c7f945)
+- feat: support localhost domain resolution and update container image versions (ff9289a)
+- docs: document mkcert host requirement for local environment (f5dd211)
+- fix: check for mkcert before failing in local environment (79934ca)
+- feat: enable nginx worker autotune and increase memory limit for nginx services (8d915ca)
+
 ## v2026.11.26.1 (2026-11-26)
 
 - feat: add automated per-domain maintenance and 502-504 fallback error pages (aaf43e1)
