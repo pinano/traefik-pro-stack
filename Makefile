@@ -286,6 +286,8 @@ else
 	@./scripts/start.sh
 endif
 
+##@help ensure-networks
+## Ensures all required external Docker networks exist before starting services.
 .PHONY: ensure-networks
 ensure-networks: ## Create external Docker networks if they do not exist
 	@./scripts/ensure-networks.sh
@@ -378,14 +380,6 @@ test: ## Run unit and integration tests
 	@echo "🌐 Running integration tests..."
 	@$(PYTHON) -m pytest tests/integration/
 
-##@help health
-## Executes a global health check of the infrastructure.
-## - Verifies strict file permissions for .env and acme.json.
-## - Tests Traefik internal routing health.
-## - Verifies CrowdSec LAPI responsiveness and WAF loading.
-## - Pings the Redis cache server.
-## - Validates Grafana's internal API health.
-
 ##@help audit
 ## Runs a read-only security & performance audit (checks file permissions,
 ## .env hygiene, docker hardening, edge policy and performance sanity).
@@ -394,6 +388,13 @@ test: ## Run unit and integration tests
 audit: ## Run read-only security & performance audit (scripts/audit.sh)
 	@./scripts/audit.sh
 
+##@help health
+## Executes a global health check of the infrastructure.
+## - Verifies strict file permissions for .env and acme.json.
+## - Tests Traefik internal routing health.
+## - Verifies CrowdSec LAPI responsiveness and WAF loading.
+## - Pings the Redis cache server.
+## - Validates Grafana's internal API health.
 .PHONY: health
 health: ## Run a global health check across all core services
 	@./scripts/health.sh
@@ -488,24 +489,32 @@ clean: ## Clean generated configs and backup certificates (Requires confirmation
 
 ##@ Valkey Utilities
 
+exec_valkey = \
+	if [ -z "$$($(DOCKER_COMPOSE) ps -q redis)" ]; then \
+		echo "Service 'redis' is not running."; \
+		exit 1; \
+	else \
+		$(DOCKER_COMPOSE) exec -e REDISCLI_AUTH="$${REDIS_PASSWORD}" redis valkey-cli --no-auth-warning $(1); \
+	fi
+
 ##@help valkey-info
 ## Displays statistical information and metrics from the Valkey server.
 .PHONY: valkey-info
 valkey-info: ## Show Valkey server statistics
-	@$(DOCKER_COMPOSE) exec redis valkey-cli -a "$${REDIS_PASSWORD}" --no-auth-warning INFO
+	@$(call exec_valkey,INFO)
 
 ##@help valkey-monitor
 ## Streams every command processed by the Valkey server in real-time.
 ## - Extremely useful for debugging cache hits/misses.
 .PHONY: valkey-monitor
 valkey-monitor: ## Monitor Valkey commands in real-time (Ctrl+C to stop)
-	@-$(DOCKER_COMPOSE) exec redis valkey-cli -a "$${REDIS_PASSWORD}" --no-auth-warning MONITOR
+	@-$(call exec_valkey,MONITOR)
 
 ##@help valkey-ping
 ## Sends a PING command to the Valkey server to verify connectivity and responsiveness.
 .PHONY: valkey-ping
 valkey-ping: ## Ping Valkey server
-	@$(DOCKER_COMPOSE) exec redis valkey-cli -a "$${REDIS_PASSWORD}" --no-auth-warning PING
+	@$(call exec_valkey,PING)
 
 ##@ Traefik Utilities
 

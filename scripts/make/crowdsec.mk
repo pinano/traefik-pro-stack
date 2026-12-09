@@ -32,9 +32,15 @@ crowdsec-unban: ## Unban an IP address (usage: make crowdsec-unban 1.2.3.4)
 	fi; \
 	for ip in $(SERVICE_ARGS); do \
 		echo "Removing ban for IP: $$ip from CrowdSec LAPI..."; \
-		$(call check_service,crowdsec,cscli decisions delete --ip $$ip); \
-		echo "Removing ban for IP: $$ip from Redis Cache..."; \
-		$(call check_service,redis,valkey-cli -a "$${REDIS_PASSWORD}" --no-auth-warning -n 0 DEL "$$ip" "$${ip}_captcha") >/dev/null 2>&1 || true; \
+		if [ -z "$$($(DOCKER_COMPOSE) ps -q crowdsec)" ]; then \
+			echo "Service 'crowdsec' is not running."; \
+		else \
+			$(DOCKER_COMPOSE) exec crowdsec cscli decisions delete --ip $$ip || true; \
+		fi; \
+		if [ -n "$$($(DOCKER_COMPOSE) ps -q redis)" ]; then \
+			echo "Removing ban for IP: $$ip from Redis Cache..."; \
+			$(DOCKER_COMPOSE) exec -T -e REDISCLI_AUTH="$${REDIS_PASSWORD}" redis valkey-cli --no-auth-warning -n 0 DEL "$$ip" "$${ip}_captcha" >/dev/null 2>&1 || true; \
+		fi; \
 	done
 
 ##@help crowdsec-ban
@@ -84,8 +90,8 @@ crowdsec-ban-country: ## Ban all IPs from one or more countries (usage: make cro
 	@if [ -z "$(SERVICE_ARGS)" ]; then \
 		echo "Error: Please specify at least one country code (e.g., 'make crowdsec-ban-country CN RU')."; \
 		exit 1; \
-	fi; \
-	./scripts/crowdsec-geoblock.sh ban $(SERVICE_ARGS)
+	fi
+	@./scripts/crowdsec-geoblock.sh ban $(SERVICE_ARGS)
 
 ##@help crowdsec-unban-country
 ## Removes all bans associated with one or more specific country codes.
@@ -95,8 +101,8 @@ crowdsec-unban-country: ## Remove all bans for one or more countries (usage: mak
 	@if [ -z "$(SERVICE_ARGS)" ]; then \
 		echo "Error: Please specify at least one country code (e.g., 'make crowdsec-unban-country CN')."; \
 		exit 1; \
-	fi; \
-	./scripts/crowdsec-geoblock.sh unban $(SERVICE_ARGS)
+	fi
+	@./scripts/crowdsec-geoblock.sh unban $(SERVICE_ARGS)
 
 ##@help crowdsec-db-shell
 ## Opens an interactive psql terminal inside the CrowdSec PostgreSQL container.
@@ -108,10 +114,14 @@ crowdsec-db-shell: ## Open interactive psql terminal in CrowdSec Postgres DB
 ## Displays table sizes, active connections, and record counts for the CrowdSec Postgres DB.
 .PHONY: crowdsec-db-stats
 crowdsec-db-stats: ## Show CrowdSec Postgres DB stats (size, connection count, row counts)
-	@echo "=== CrowdSec PostgreSQL Database Stats ==="
-	@$(call check_service,crowdsec-db,psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT pg_size_pretty(pg_database_size('$${CROWDSEC_DB_NAME:-crowdsec}')) AS database_size;")
-	@$(call check_service,crowdsec-db,psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT count(*) AS active_connections FROM pg_stat_activity WHERE datname = '$${CROWDSEC_DB_NAME:-crowdsec}';")
-	@$(call check_service,crowdsec-db,psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT relname FROM pg_stat_user_tables ORDER BY n_live_tup DESC;")
+	@if [ -z "$$($(DOCKER_COMPOSE) ps -q crowdsec-db)" ]; then \
+		echo "Service 'crowdsec-db' is not running."; \
+		exit 1; \
+	fi; \
+	echo "=== CrowdSec PostgreSQL Database Stats ==="; \
+	$(DOCKER_COMPOSE) exec crowdsec-db psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT pg_size_pretty(pg_database_size('$${CROWDSEC_DB_NAME:-crowdsec}')) AS database_size;"; \
+	$(DOCKER_COMPOSE) exec crowdsec-db psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT count(*) AS active_connections FROM pg_stat_activity WHERE datname = '$${CROWDSEC_DB_NAME:-crowdsec}';"; \
+	$(DOCKER_COMPOSE) exec crowdsec-db psql -U $${CROWDSEC_DB_USER:-crowdsec} -d $${CROWDSEC_DB_NAME:-crowdsec} -c "SELECT relname, n_live_tup AS row_count FROM pg_stat_user_tables ORDER BY n_live_tup DESC;"
 
 ##@help crowdsec-db-vacuum
 ## Runs VACUUM ANALYZE on the CrowdSec Postgres DB to optimize indexes and reclaim disk space.
@@ -125,9 +135,19 @@ crowdsec-db-vacuum: ## Optimize CrowdSec Postgres DB indexes and reclaim space (
 ## Dumps a compressed SQL backup of the CrowdSec PostgreSQL database into backups/.
 .PHONY: crowdsec-db-dump
 crowdsec-db-dump: ## Create compressed SQL backup of CrowdSec DB in backups/
-	@mkdir -p backups
-	@DUMP_FILE="backups/crowdsec-db-$$(date +%Y%m%d_%H%M%S).sql.gz"; \
+	@if [ -z "$$($(DOCKER_COMPOSE) ps -q crowdsec-db)" ]; then \
+		echo "Error: Service 'crowdsec-db' is not running."; \
+		exit 1; \
+	fi; \
+	mkdir -p backups; \
+	DUMP_FILE="backups/crowdsec-db-$$(date +%Y%m%d_%H%M%S).sql.gz"; \
 	echo "Dumping CrowdSec database to $$DUMP_FILE..."; \
-	$(call check_service,crowdsec-db,pg_dump -U $${CROWDSEC_DB_USER:-crowdsec} $${CROWDSEC_DB_NAME:-crowdsec}) | gzip > "$$DUMP_FILE"; \
-	echo "✅ Backup created successfully: $$DUMP_FILE"
+	set -o pipefail; \
+	if $(DOCKER_COMPOSE) exec -T crowdsec-db pg_dump -U $${CROWDSEC_DB_USER:-crowdsec} $${CROWDSEC_DB_NAME:-crowdsec} | gzip > "$$DUMP_FILE"; then \
+		echo "✅ Backup created successfully: $$DUMP_FILE"; \
+	else \
+		rm -f "$$DUMP_FILE"; \
+		echo "❌ Backup failed."; \
+		exit 1; \
+	fi
 
