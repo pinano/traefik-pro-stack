@@ -454,10 +454,13 @@ def process_router(entry, http_section, domain_to_cert_def):
     # so that legitimate page loads with many assets don't exhaust the burst.
     # CrowdSec ban enforcement is still applied (lightweight, no AppSec) so
     # banned IPs cannot bypass the firewall by requesting static-looking URLs.
-    assets_mw = ["security-headers"]
+    assets_mw = []
     if CROWDSEC_ENABLE:
-        assets_mw.append("crowdsec-check-assets")
-    assets_mw += ["global-ratelimit-assets", "global-compress"]
+        if root in captcha_registry:
+            assets_mw.append(f"crowdsec-check-assets-{sanitize_name(root)}")
+        else:
+            assets_mw.append("crowdsec-check-assets")
+    assets_mw += ["security-headers", "global-ratelimit-assets", "global-compress"]
 
     assets_router_name = f"static-assets-{safe_domain}"
     http_section['routers'][assets_router_name] = {
@@ -896,6 +899,17 @@ def generate_configs():
             traefik_dynamic_conf['http']['middlewares'][mw_name] = {
                 'plugin': {
                     'crowdsec': domain_config
+                }
+            }
+
+            # Lightweight assets variant with CAPTCHA support (AppSec disabled)
+            # so static files honor the solved CAPTCHA grace period in Redis
+            # instead of falling back to 403 Forbidden.
+            assets_domain_config = copy.deepcopy(domain_config)
+            assets_domain_config['crowdsecAppsecEnabled'] = False
+            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check-assets-{safe_root}"] = {
+                'plugin': {
+                    'crowdsec': assets_domain_config
                 }
             }
 
