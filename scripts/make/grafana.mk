@@ -6,9 +6,6 @@
 
 ##@ Grafana Observability
 
-GRAFANA_CONTAINER := $(PROJECT_NAME)-grafana-1
-GRAFANA_AUTH      := $(if $(DASHBOARD_ADMIN_USER),$(DASHBOARD_ADMIN_USER),admin):$(DASHBOARD_ADMIN_PASSWORD)
-
 ##@help grafana-setup-telegram
 ## Configures the Telegram alerting contact point inside Grafana via the Provisioning API.
 .PHONY: grafana-setup-telegram
