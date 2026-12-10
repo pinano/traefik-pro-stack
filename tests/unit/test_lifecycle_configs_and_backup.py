@@ -81,6 +81,7 @@ def test_backup_and_restore_roundtrip_and_permissions(tmp_path):
     (tmp_path / "config" / "crowdsec" / "whitelist.csv").write_text("203.0.113.10,Office\n", encoding="utf-8")
     (tmp_path / "config" / "crowdsec" / "captcha_keys.csv").write_text("example.com,turnstile,k,s\n", encoding="utf-8")
     (tmp_path / "config" / "traefik" / "acme.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "config" / "traefik" / "acme.json.20260101.bak").write_text("{}\n", encoding="utf-8")
     (tmp_path / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml").write_text("http: {}\n", encoding="utf-8")
 
     # Broaden perms before backup so restore.sh must tighten them back to 0600
@@ -110,6 +111,7 @@ def test_backup_and_restore_roundtrip_and_permissions(tmp_path):
     assert "config/crowdsec/whitelist.csv" in names
     assert "config/crowdsec/captcha_keys.csv" in names
     assert "config/traefik/acme.json" in names
+    assert "config/traefik/acme.json.20260101.bak" not in names
     assert "config/traefik/dynamic-config/routers-generated.yaml" not in names
 
     # Remove whitelist.csv, then restore and confirm file + 0600 modes

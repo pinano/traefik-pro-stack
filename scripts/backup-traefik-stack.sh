@@ -13,8 +13,8 @@ mkdir -p "$BACKUP_DIR"
 
 # Ensure we don't back up generated configs or previous acme backups
 EXCLUDES=(
-    "--exclude=./config/traefik/dynamic-config/*"
-    "--exclude=./config/traefik/acme.json.*"
+    "--exclude=config/traefik/dynamic-config/*"
+    "--exclude=config/traefik/acme.json.*"
 )
 
 # Optional files that might not exist but should be backed up if they do

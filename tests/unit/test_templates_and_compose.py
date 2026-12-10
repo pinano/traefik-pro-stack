@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -52,6 +53,9 @@ def test_dashboard_templates_syntax_blocks_and_csrf():
 
 
 def test_docker_compose_config_valid_across_profiles():
+    if not shutil.which("docker"):
+        pytest.skip("docker CLI not available")
+
     check = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
     if check.returncode != 0:
         pytest.skip("docker compose CLI not available")
