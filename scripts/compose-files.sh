@@ -23,22 +23,22 @@ fi
 
 if [ -n "$ENV_CANDIDATE" ]; then
     if [ -z "$GRAFANA_ENABLED" ] && [ -z "$GRAFANA_ENABLE" ]; then
-        GRAFANA_ENABLED=$(grep -E '^[[:space:]]*GRAFANA_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        GRAFANA_ENABLED=$(grep -E '^[[:space:]]*GRAFANA_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$WATCHDOG_ENABLE" ] && [ -z "$WATCHDOG_ENABLED" ]; then
-        WATCHDOG_ENABLE=$(grep -E '^[[:space:]]*WATCHDOG_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        WATCHDOG_ENABLE=$(grep -E '^[[:space:]]*WATCHDOG_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$BACKREST_ENABLE" ]; then
-        BACKREST_ENABLE=$(grep -E '^[[:space:]]*BACKREST_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        BACKREST_ENABLE=$(grep -E '^[[:space:]]*BACKREST_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$PHPMYADMIN_ENABLE" ]; then
-        PHPMYADMIN_ENABLE=$(grep -E '^[[:space:]]*PHPMYADMIN_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        PHPMYADMIN_ENABLE=$(grep -E '^[[:space:]]*PHPMYADMIN_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$FILEBROWSER_ENABLE" ]; then
-        FILEBROWSER_ENABLE=$(grep -E '^[[:space:]]*FILEBROWSER_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        FILEBROWSER_ENABLE=$(grep -E '^[[:space:]]*FILEBROWSER_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$TRAEFIK_ACME_ENV_TYPE" ]; then
-        TRAEFIK_ACME_ENV_TYPE=$(grep -E '^[[:space:]]*TRAEFIK_ACME_ENV_TYPE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ')
+        TRAEFIK_ACME_ENV_TYPE=$(grep -E '^[[:space:]]*TRAEFIK_ACME_ENV_TYPE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
 fi
 

@@ -59,8 +59,9 @@ export WATCHDOG_ENABLE
 # /run/lock is root-only (symlink-safe); /tmp is world-writable (audit A6).
 # Exit code 75 (EX_TEMPFAIL) means "skipped: another restart already running"
 # so callers (dashboard stream) can distinguish it from a successful run.
-mkdir -p /run/lock 2>/dev/null || true
-LOCKFILE="/run/lock/stack-restart.lock"
+LOCK_BASE="${STACK_RESTART_LOCK_DIR:-/run/lock}"
+mkdir -p "$LOCK_BASE" 2>/dev/null || true
+LOCKFILE="${LOCK_BASE}/stack-restart.lock"
 if command -v flock >/dev/null 2>&1; then
     if ! touch "$LOCKFILE" 2>/dev/null; then
         echo "❌ Cannot create lock file at $LOCKFILE (permission denied?). Aborting."
@@ -72,7 +73,7 @@ if command -v flock >/dev/null 2>&1; then
         exit 75
     fi
 else
-    LOCKDIR="/run/lock/stack-restart.lockdir"
+    LOCKDIR="${LOCK_BASE}/stack-restart.lockdir"
     if ! mkdir "$LOCKDIR" 2>/dev/null; then
         echo "⚠️ Another stack restart process is already running. Skipping concurrent execution."
         exit 75
