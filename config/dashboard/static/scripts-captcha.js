@@ -444,7 +444,7 @@ function validateData() {
 async function saveChanges() {
     const errors = validateData();
     if (errors.length > 0) {
-        showToast('Validation failed. Please correct the errors below.', 'danger', errors);
+        showToast('Validation failed. Please correct the errors below.', 'danger', true, errors);
         return;
     }
 
@@ -517,13 +517,13 @@ async function saveChanges() {
                 });
             }
 
-            showToast(result.message || 'Failed to save changes', 'danger', result.errors || []);
+            showToast(result.message || 'Failed to save changes', 'danger', true, result.errors || []);
             saveBtn.disabled = false;
             return;
         }
 
         if (result.warnings && result.warnings.length > 0) {
-            showToast('Changes saved with warnings. Please review the connection issues below.', 'warning', result.warnings);
+            showToast('Changes saved with warnings. Please review the connection issues below.', 'warning', true, result.warnings);
         } else {
             showToast('Changes saved successfully. The system is ready to apply configurations.', 'success');
         }
