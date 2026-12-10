@@ -634,3 +634,87 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
     cfg_off = _run('false')
     r3 = cfg_off['http']['routers']['dashboard-api']
     assert not any('crowdsec' in mw for mw in r3['middlewares'])
+
+
+def test_generate_config_whitelist_csv_ipv6_and_forwarded_headers_isolation(tmp_path):
+    """
+    Tests that:
+    1. Enabled entries from config/crowdsec/whitelist.csv are added to clientTrustedIPs
+       and crowdsecAppsecTrustedIPs, while commented (#) rows are excluded.
+    2. Single IPv6 addresses are normalized with /128 (never /32).
+    3. Client whitelist entries (whitelist.csv and CROWDSEC_WHITELIST_IPS) are NOT
+       injected into forwardedHeadersTrustedIPs (proxies-only hardening).
+    """
+    (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+    (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+    (tmp_path / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+    (tmp_path / 'config' / 'crowdsec' / 'whitelist.csv').write_text(
+        "# ip_or_cidr, comment\n"
+        "203.0.113.10, Office\n"
+        "2001:db8::1, IPv6 workstation\n"
+        "# 198.51.100.77, Disabled entry\n"
+        "198.51.100.0/24, Branch VPN\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env['CROWDSEC_LAPI_KEY'] = 'test-key'
+    env['REDIS_PASSWORD'] = 'test-pass'
+    env['TRAEFIK_TRUSTED_IPS'] = '173.245.48.0/20'
+    env['CROWDSEC_WHITELIST_IPS'] = '192.0.2.99'
+
+    res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert res.returncode == 0, f"Script failed: {res.stderr}"
+
+    with open(tmp_path / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml', 'r') as f:
+        cfg = yaml.safe_load(f)
+
+    cs = cfg['http']['middlewares']['crowdsec-check']['plugin']['crowdsec']
+    forwarded = cs['forwardedHeadersTrustedIPs']
+    client = cs['clientTrustedIPs']
+    appsec = cs['crowdsecAppsecTrustedIPs']
+
+    # Proxy IPs + internal ranges stay in forwardedHeadersTrustedIPs
+    assert '173.245.48.0/20' in forwarded
+    assert '127.0.0.1/32' in forwarded
+    # Client whitelist entries must NOT be able to spoof X-Forwarded-For
+    assert '203.0.113.10/32' not in forwarded
+    assert '2001:db8::1/128' not in forwarded
+    assert '198.51.100.0/24' not in forwarded
+    assert '192.0.2.99/32' not in forwarded
+
+    # Client & AppSec whitelists include active CSV + .env + IPv6 /128, excluding disabled row
+    assert '203.0.113.10/32' in client
+    assert '2001:db8::1/128' in client
+    assert '2001:db8::1/32' not in client
+    assert '198.51.100.0/24' in client
+    assert '192.0.2.99/32' in client
+    assert '198.51.100.77/32' not in client
+    assert appsec == client
+
+
+def test_generate_config_empty_cert_resolver_falls_back_to_le(tmp_path):
+    """
+    Tests that an empty TRAEFIK_CERT_RESOLVER='' (as seeded in .env.dist)
+    still defaults to 'le' in staging/production and stays unset in local mode.
+    """
+    for env_type, expected_resolver in (('production', 'le'), ('local', None)):
+        sub_dir = tmp_path / env_type
+        (sub_dir / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+        (sub_dir / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+        (sub_dir / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+
+        env = os.environ.copy()
+        env['CROWDSEC_LAPI_KEY'] = 'test-key'
+        env['REDIS_PASSWORD'] = 'test-pass'
+        env['TRAEFIK_ACME_ENV_TYPE'] = env_type
+        env['TRAEFIK_CERT_RESOLVER'] = ''
+
+        res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(sub_dir), env=env, capture_output=True, text=True)
+        assert res.returncode == 0, f"Script failed: {res.stderr}"
+
+        with open(sub_dir / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml', 'r') as f:
+            cfg = yaml.safe_load(f)
+
+        router = cfg['http']['routers']['router-app-example-com']
+        assert router['tls'].get('certResolver') == expected_resolver

@@ -82,6 +82,22 @@
                 </div>
                 {% endif %}
 
+                <!-- IP Whitelist -->
+                {% if crowdsec_enabled %}
+                <a href="/whitelist" class="app-card card-whitelist">
+                    <i data-lucide="shield-plus" class="app-icon app-icon-whitelist"></i>
+                    <h2 class="app-title">IP Whitelist</h2>
+                    <p class="app-desc">Manage trusted IPs and CIDRs excluded from CrowdSec bans.</p>
+                </a>
+                {% else %}
+                <div class="app-card card-whitelist disabled"
+                    title="CrowdSec is disabled (CROWDSEC_ENABLE=false)">
+                    <i data-lucide="shield-plus" class="app-icon app-icon-disabled"></i>
+                    <h2 class="app-title app-title-disabled">IP Whitelist</h2>
+                    <p class="app-desc">Security firewall is currently disabled.</p>
+                </div>
+                {% endif %}
+
                 <!-- phpMyAdmin -->
                 {% if phpmyadmin_enabled %}
                 <a href="/phpmyadmin/" target="_blank" class="app-card card-phpmyadmin">

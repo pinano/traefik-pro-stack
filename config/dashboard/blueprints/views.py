@@ -283,3 +283,9 @@ def certs_view():
 @login_required
 def captchas_view():
     return render_template('captchas.html', domain=DOMAIN)
+
+@views_bp.route('/whitelist')
+@login_required
+def whitelist_view():
+    cs_enable = os.environ.get('CROWDSEC_ENABLE', 'true').lower() == 'true'
+    return render_template('whitelist.html', domain=DOMAIN, crowdsec_enabled=cs_enable)

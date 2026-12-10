@@ -266,10 +266,10 @@ else
     prompt_val "CROWDSEC_COLLECTIONS" "CrowdSec collections to load (space-separated)"
 
     echo ""
-    echo "👉 CrowdSec IP Whitelist (optional)"
-    echo "   Enter IPs/CIDRs to bypass CrowdSec detection (comma-separated)"
-    echo "   Example: 192.168.1.1,10.0.0.0/8"
-    prompt_val "CROWDSEC_WHITELIST_IPS" "CrowdSec whitelist IPs (leave empty for none)"
+    echo "👉 CrowdSec IP Whitelist (optional, .env read-only fallback)"
+    echo "   Enter static infrastructure IPs/CIDRs (comma-separated); day-to-day entries live in config/crowdsec/whitelist.csv & Dashboard."
+    echo "   Example: 203.0.113.10,198.51.100.0/24"
+    prompt_val "CROWDSEC_WHITELIST_IPS" "CrowdSec .env whitelist IPs (leave empty for none)"
 
     prompt_val "TRAEFIK_GLOBAL_RATE_AVG" "Traefik default rate limit (requests/sec)"
     prompt_val "TRAEFIK_GLOBAL_RATE_BURST" "Traefik default burst limit"

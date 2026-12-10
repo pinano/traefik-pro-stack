@@ -296,11 +296,10 @@ def get_subprocess_env():
     local_env.update(read_dotenv())
     
     acme_type = local_env.get('TRAEFIK_ACME_ENV_TYPE', 'staging').lower()
-    if 'TRAEFIK_CERT_RESOLVER' not in local_env:
-        if acme_type != 'local':
-            local_env['TRAEFIK_CERT_RESOLVER'] = 'le'
-        else:
-            local_env['TRAEFIK_CERT_RESOLVER'] = ''
+    if acme_type == 'local':
+        local_env['TRAEFIK_CERT_RESOLVER'] = ''
+    elif not local_env.get('TRAEFIK_CERT_RESOLVER'):
+        local_env['TRAEFIK_CERT_RESOLVER'] = 'le'
             
     if 'PROJECT_NAME' not in local_env:
         local_env['PROJECT_NAME'] = 'stack'
@@ -329,9 +328,11 @@ def build_compose_env():
     # Force Docker to use the dedicated dashboard socket proxy instead of the host socket
     env['DOCKER_HOST'] = 'tcp://docker-socket-proxy-dashboard:2375'
 
-    if 'TRAEFIK_CERT_RESOLVER' not in env:
-        acme_type = env.get('TRAEFIK_ACME_ENV_TYPE', 'staging').lower()
-        env['TRAEFIK_CERT_RESOLVER'] = '' if acme_type == 'local' else 'le'
+    acme_type = env.get('TRAEFIK_ACME_ENV_TYPE', 'staging').lower()
+    if acme_type == 'local':
+        env['TRAEFIK_CERT_RESOLVER'] = ''
+    elif not env.get('TRAEFIK_CERT_RESOLVER'):
+        env['TRAEFIK_CERT_RESOLVER'] = 'le'
 
     if 'PROJECT_NAME' not in env:
         env['PROJECT_NAME'] = 'stack'

@@ -202,6 +202,11 @@ FALLBACK_EOF
     fi
 fi
 
+# ─── Step 1c: Sync CrowdSec ip-whitelist.yaml ───────────────────
+if [ "${CROWDSEC_ENABLE:-true}" = "true" ] && [ -f "./scripts/crowdsec-whitelist.py" ]; then
+    $PYTHON_CMD scripts/crowdsec-whitelist.py sync --reload-if-changed | sed 's/^/   /'
+fi
+
 
 # ─── Step 2: Fix Permissions ────────────────────────────────────
 echo "─── [2/3] 🔧 Fixing permissions ────────────────────────────────────────"
@@ -228,6 +233,14 @@ if [ -f "./config/crowdsec/captcha_keys.csv" ]; then
     chmod 600 ./config/crowdsec/captcha_keys.csv 2>/dev/null || true
 fi
 
+# Ensure whitelist.csv and ip-whitelist.yaml are readable
+if [ -f "./config/crowdsec/whitelist.csv" ]; then
+    chmod 644 ./config/crowdsec/whitelist.csv 2>/dev/null || true
+fi
+if [ -f "./config/crowdsec/parsers/ip-whitelist.yaml" ]; then
+    chmod 644 ./config/crowdsec/parsers/ip-whitelist.yaml 2>/dev/null || true
+fi
+
 # Match ownership to parent directory (host user)
 # Linux stat uses -c, macOS uses -f; try Linux first.
 TARGET_UID=$(stat -c '%u' ./config/traefik 2>/dev/null) || TARGET_UID=$(stat -f '%u' ./config/traefik 2>/dev/null) || TARGET_UID=""
@@ -250,6 +263,12 @@ if [ -n "$TARGET_UID" ] && [ -n "$TARGET_GID" ]; then
     fi
     if [ -f "./config/crowdsec/acquis.yaml" ]; then
         chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/acquis.yaml 2>/dev/null || true
+    fi
+    if [ -f "./config/crowdsec/whitelist.csv" ]; then
+        chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/whitelist.csv 2>/dev/null || true
+    fi
+    if [ -f "./config/crowdsec/parsers/ip-whitelist.yaml" ]; then
+        chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/parsers/ip-whitelist.yaml 2>/dev/null || true
     fi
 else
     echo "   ⚠️ Could not determine target ownership. Files left as-is."

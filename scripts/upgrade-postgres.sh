@@ -63,7 +63,7 @@ with open(file_path, 'w') as f:
     echo "✅ Configuration updated."
 fi
 
-TARGET_TAG=$(grep -oP 'image:\s*postgres:\K\S+' docker-compose-security.yaml | head -n 1)
+TARGET_TAG=$(grep -E '^[[:space:]]*image:[[:space:]]*postgres:' docker-compose-security.yaml | awk '{print $2}' | tr -d "'\"" | head -n 1 | sed 's/^postgres://')
 if [ -z "$TARGET_TAG" ]; then
     echo "❌ ERROR: Could not read the postgres image tag from docker-compose-security.yaml."
     exit 1

@@ -12,6 +12,9 @@ domains.csv
 # Captcha keys CSV
 config/crowdsec/captcha_keys.csv
 
+# CrowdSec whitelist CSV (only .dist default is tracked)
+config/crowdsec/whitelist.csv
+
 # Audit reports — public repo: never publish the curated attack plan
 docs/audits/
 

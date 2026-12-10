@@ -45,6 +45,7 @@ def load_dotenv():
 load_dotenv()
 
 import csv
+import ipaddress
 import re
 from collections import defaultdict
 
@@ -58,6 +59,7 @@ BASE_FILENAME = 'docker-compose-anubis-base.yaml'
 OUTPUT_COMPOSE = 'docker-compose-anubis-generated.yaml'
 OUTPUT_TRAEFIK = 'config/traefik/dynamic-config/routers-generated.yaml'
 CAPTCHA_KEYS_FILE = 'config/crowdsec/captcha_keys.csv'
+WHITELIST_CSV_FILE = 'config/crowdsec/whitelist.csv'
 MEDIA_EXTENSIONS = "mp3|m4a|mp4|m4v|mov|mkv|webm|ogg|opus|aac|flac|wav|m3u8|ts"
 
 # =============================================================================
@@ -82,7 +84,7 @@ PHPMYADMIN_ENABLE = get_env_safe('PHPMYADMIN_ENABLE', 'true').lower() == 'true'
 FILEBROWSER_ENABLE = get_env_safe('FILEBROWSER_ENABLE', 'true').lower() == 'true'
 TRAEFIK_ENV_TYPE = get_env_safe('TRAEFIK_ACME_ENV_TYPE', 'staging')
 IS_LOCAL_DEV = (TRAEFIK_ENV_TYPE == 'local')
-TRAEFIK_CERT_RESOLVER = get_env_safe('TRAEFIK_CERT_RESOLVER', 'le')
+TRAEFIK_CERT_RESOLVER = '' if IS_LOCAL_DEV else (get_env_safe('TRAEFIK_CERT_RESOLVER') or 'le')
 
 # =============================================================================
 # CAPTCHA REGISTRY LOAD
@@ -141,23 +143,64 @@ APACHE_HOST_IP   = get_env_safe('APACHE_HOST_IP',   '172.17.0.1')
 APACHE_HOST_PORT = get_env_safe('APACHE_HOST_PORT',  '8080')
 APACHE_SVC_NAME  = f'apache-host-{APACHE_HOST_PORT}'  # Traefik service name, derived from port
 
-# CrowdSec Whitelist IPs (CIDR list)
-CROWDSEC_WHITELIST_IPS_STR = get_env_safe('CROWDSEC_WHITELIST_IPS', '')
-DEFAULT_TRUSTED_IPS = ['127.0.0.1/32', '172.16.0.0/12', '10.0.0.0/8', '192.168.0.0/16']
-TRUSTED_IPS = list(DEFAULT_TRUSTED_IPS)
+# CrowdSec Whitelist & Trusted Proxies (CIDR lists)
+def _normalize_trusted_cidr(entry):
+    """Normalize an IPv4/IPv6 IP or CIDR to canonical CIDR notation; reject /0 or invalid values."""
+    cleaned = (entry or '').strip().strip('"').strip("'")
+    if not cleaned:
+        return None
+    try:
+        if '/' in cleaned:
+            net = ipaddress.ip_network(cleaned, strict=False)
+            if net.prefixlen == 0:
+                print(f"    ⚠️ Warning: Ignoring unsafe /0 whitelist entry '{cleaned}'.")
+                return None
+            return str(net)
+        ip = ipaddress.ip_address(cleaned)
+        return f"{ip}/128" if ip.version == 6 else f"{ip}/32"
+    except ValueError as e:
+        print(f"    ⚠️ Warning: Ignoring invalid IP/CIDR '{cleaned}': {e}")
+        return None
 
+def _load_whitelist_csv_entries(path):
+    """Load enabled IP/CIDR entries from config/crowdsec/whitelist.csv."""
+    entries = []
+    if not os.path.exists(path) or os.path.isdir(path):
+        return entries
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            reader = csv.reader(f)
+            for row in reader:
+                if not row:
+                    continue
+                first = row[0].strip()
+                if not first or first.startswith('#'):
+                    continue
+                entries.append(first)
+    except Exception as e:
+        print(f"    ⚠️ Warning: Error loading {path}: {e}")
+    return entries
+
+def _append_normalized_entries(target, raw_entries):
+    for raw in raw_entries:
+        norm = _normalize_trusted_cidr(raw)
+        if norm and norm not in target:
+            target.append(norm)
+
+DEFAULT_TRUSTED_IPS = ['127.0.0.1/32', '172.16.0.0/12', '10.0.0.0/8', '192.168.0.0/16']
+CROWDSEC_WHITELIST_IPS_STR = get_env_safe('CROWDSEC_WHITELIST_IPS', '')
 TRAEFIK_TRUSTED_IPS_STR = get_env_safe('TRAEFIK_TRUSTED_IPS', '')
 
-for ips_str in (CROWDSEC_WHITELIST_IPS_STR, TRAEFIK_TRUSTED_IPS_STR):
-    if ips_str:
-        for entry in ips_str.split(','):
-            entry = entry.strip().strip('"').strip("'")
-            if not entry: continue
-            # Normalize to CIDR if it's a single IP
-            if '/' not in entry:
-                entry = f"{entry}/32"
-            if entry not in TRUSTED_IPS:
-                TRUSTED_IPS.append(entry)
+# Forwarded-header trust must ONLY include internal networks + explicit reverse proxies
+FORWARDED_TRUSTED_IPS = list(DEFAULT_TRUSTED_IPS)
+if TRAEFIK_TRUSTED_IPS_STR:
+    _append_normalized_entries(FORWARDED_TRUSTED_IPS, TRAEFIK_TRUSTED_IPS_STR.split(','))
+
+# Client/AppSec whitelist includes proxies plus whitelist.csv and CROWDSEC_WHITELIST_IPS
+CLIENT_TRUSTED_IPS = list(FORWARDED_TRUSTED_IPS)
+_append_normalized_entries(CLIENT_TRUSTED_IPS, _load_whitelist_csv_entries(WHITELIST_CSV_FILE))
+if CROWDSEC_WHITELIST_IPS_STR:
+    _append_normalized_entries(CLIENT_TRUSTED_IPS, CROWDSEC_WHITELIST_IPS_STR.split(','))
 
 
 # Robust stripping of surrounding quotes (kept for extra safety)
@@ -854,13 +897,13 @@ def generate_configs():
             'redisCacheHost': 'redis:6379',
             'redisCachePassword': REDIS_PASSWORD,
             'redisCacheDatabase': "0",
-            'forwardedHeadersTrustedIPs': TRUSTED_IPS,
+            'forwardedHeadersTrustedIPs': FORWARDED_TRUSTED_IPS,
             # Immediate Whitelist (Client IP)
             # These IPs bypass LAPI stream checks entirely (no blocklist lookup).
-            'clientTrustedIPs': TRUSTED_IPS,
+            'clientTrustedIPs': CLIENT_TRUSTED_IPS,
             # AppSec Whitelist (L7)
             # These IPs bypass AppSec inspection entirely.
-            'crowdsecAppsecTrustedIPs': TRUSTED_IPS
+            'crowdsecAppsecTrustedIPs': CLIENT_TRUSTED_IPS
         }
 
         # Default middleware (No CAPTCHA keys, outright ban/block fallback)

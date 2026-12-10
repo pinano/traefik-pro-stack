@@ -1,5 +1,9 @@
 import os
 import re
+import time
+import fcntl
+import ipaddress
+import tempfile
 import subprocess
 import requests
 import logging
@@ -7,9 +11,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from flask import Blueprint, request, jsonify, Response
 from blueprints.auth import login_required
 from extensions import limiter
-from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE
+from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WHITELIST_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE
 from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets
-from utils.csv_manager import read_csv, write_csv, read_captcha_csv, write_captcha_csv, validate_domain_data, validate_captcha_data, get_root_domain
+from utils.csv_manager import (
+    read_csv, write_csv, read_captcha_csv, write_captcha_csv,
+    validate_domain_data, validate_captcha_data, get_root_domain,
+    BUILTIN_WHITELIST_ENTRIES, validate_whitelist_entry, sanitize_whitelist_comment,
+    read_whitelist_csv, write_whitelist_csv, read_env_whitelist, is_ip_covered_by_entries, is_covered_by_builtin,
+)
 from utils.csv_manager import TURNSTILE_SITE_KEY_RE, TURNSTILE_SECRET_KEY_RE, HCAPTCHA_SITE_KEY_RE, HCAPTCHA_SECRET_KEY_RE, RECAPTCHA_KEY_RE
 
 log = logging.getLogger(__name__)
@@ -260,6 +269,213 @@ def api_captchas():
             'warnings': warnings
         })
 
+def _get_python_cmd():
+    for candidate in ['.venv/bin/python3', 'venv/bin/python3', 'python3']:
+        if candidate.startswith('python') or os.path.isfile(os.path.join(BASE_DIR, candidate)):
+            return candidate if candidate.startswith('python') else os.path.join(BASE_DIR, candidate)
+    return 'python3'
+
+def _acquire_restart_lock(timeout_sec=5.0):
+    lock_candidates = ['/run/lock/stack-restart.lock', os.path.join(tempfile.gettempdir(), 'stack-restart.lock')]
+    lock_fd = None
+    for path in lock_candidates:
+        try:
+            lock_dir = os.path.dirname(path)
+            if lock_dir:
+                os.makedirs(lock_dir, exist_ok=True)
+            lock_fd = open(path, 'a+')
+            break
+        except OSError:
+            lock_fd = None
+            continue
+    if lock_fd is None:
+        return None
+
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        try:
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock_fd
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                lock_fd.close()
+                return None
+            time.sleep(0.2)
+        except OSError:
+            lock_fd.close()
+            return None
+
+def _whitelist_equivalence_key(canonical_ip):
+    return str(ipaddress.ip_network(canonical_ip, strict=False))
+
+@api_bp.route('/dm-api/whitelist', methods=['GET', 'POST'])
+@login_required
+def api_whitelist():
+    env_entries = read_env_whitelist()
+    builtin_entries = BUILTIN_WHITELIST_ENTRIES
+    client_ip = (request.remote_addr or '').strip()
+    crowdsec_enabled = os.environ.get('CROWDSEC_ENABLE', 'true').lower() == 'true'
+
+    if request.method == 'GET':
+        entries = read_whitelist_csv()
+        readonly_list = [b['ip'] for b in builtin_entries] + [e['ip'] for e in env_entries]
+        covered_list = readonly_list + [e['ip'] for e in entries if e.get('enabled', True)]
+        return jsonify({
+            'entries': entries,
+            'env_entries': env_entries,
+            'builtin_entries': builtin_entries,
+            'client_ip': client_ip,
+            'client_ip_covered': is_ip_covered_by_entries(client_ip, covered_list),
+            'client_ip_covered_readonly': is_ip_covered_by_entries(client_ip, readonly_list),
+            'crowdsec_enabled': crowdsec_enabled,
+        })
+
+    body = request.get_json(silent=True)
+    if isinstance(body, dict) and 'entries' in body:
+        data = body['entries']
+    elif isinstance(body, list):
+        data = body
+    else:
+        return jsonify({'status': 'error', 'message': 'Invalid request payload.'}), 400
+
+    if not isinstance(data, list):
+        return jsonify({'status': 'error', 'message': 'Invalid entries list.'}), 400
+
+    env_keys = set()
+    for e in env_entries:
+        canon, err = validate_whitelist_entry(e['ip'], enforce_min_prefix=False)
+        if not err:
+            env_keys.add(_whitelist_equivalence_key(canon))
+
+    existing_csv_keys = {
+        _whitelist_equivalence_key(e['ip'])
+        for e in read_whitelist_csv()
+    }
+
+    errors = []
+    canonical_entries = []
+    seen_keys = set()
+
+    for row in data:
+        if not isinstance(row, dict):
+            errors.append("[Invalid] Each entry must be an object.")
+            continue
+        raw_ip = str(row.get('ip', '') or '').strip()
+        label = raw_ip or 'Empty'
+        comment = sanitize_whitelist_comment(row.get('comment', ''))
+        enabled = bool(row.get('enabled', True))
+
+        # Parse and reject malformed / '/0' entries first, then apply minimum prefix
+        # guardrails to all new or modified entries (while preserving pre-existing CLI CIDRs).
+        canonical, err_msg = validate_whitelist_entry(raw_ip, enforce_min_prefix=False)
+        if err_msg:
+            errors.append(f"[{label}] {err_msg}")
+            continue
+
+        eq_key = _whitelist_equivalence_key(canonical)
+        if eq_key not in existing_csv_keys:
+            canonical, err_msg = validate_whitelist_entry(raw_ip, enforce_min_prefix=True)
+            if err_msg:
+                errors.append(f"[{label}] {err_msg}")
+                continue
+
+        if is_covered_by_builtin(canonical):
+            errors.append(f"[{label}] Already covered by built-in internal ranges.")
+            continue
+        if eq_key in env_keys:
+            errors.append(f"[{label}] Already defined in .env (CROWDSEC_WHITELIST_IPS).")
+            continue
+        if eq_key in seen_keys:
+            errors.append(f"[{label}] Duplicate IP or CIDR entry.")
+            continue
+
+        seen_keys.add(eq_key)
+        canonical_entries.append({
+            'ip': canonical,
+            'comment': comment,
+            'enabled': enabled,
+        })
+
+    if errors:
+        return jsonify({
+            'status': 'error',
+            'message': 'Whitelist validation failed.',
+            'errors': errors,
+        }), 400
+
+    lock_fd = _acquire_restart_lock(timeout_sec=5.0)
+    if lock_fd is None:
+        return jsonify({
+            'status': 'error',
+            'message': 'Another configuration reload is already in progress. Please try again in a few seconds.',
+        }), 409
+
+    warnings = []
+    try:
+        prev_enabled = {e['ip'] for e in read_whitelist_csv() if e.get('enabled', True)}
+        newly_added = [e['ip'] for e in canonical_entries if e['enabled'] and e['ip'] not in prev_enabled]
+
+        write_whitelist_csv(canonical_entries)
+
+        python_cmd = _get_python_cmd()
+        apply_env = build_compose_env()
+        cmd = [python_cmd, WHITELIST_SCRIPT, 'sync', '--apply']
+        if newly_added:
+            cmd.extend(['--added', ','.join(newly_added)])
+
+        proc = subprocess.run(
+            cmd,
+            cwd=BASE_DIR,
+            env=apply_env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        combined_out = redact_secrets(
+            "\n".join(p for p in (proc.stdout, proc.stderr) if p).strip(),
+            apply_env,
+        )
+        if proc.returncode != 0:
+            detail = combined_out or f'sync --apply exited with code {proc.returncode}'
+            return jsonify({
+                'status': 'error',
+                'message': 'Whitelist saved to disk, but live apply failed.',
+                'errors': [detail],
+            }), 500
+
+        for line in combined_out.splitlines():
+            stripped = line.strip()
+            if '⚠️' in stripped or 'warning:' in stripped.lower():
+                warnings.append(stripped)
+    except subprocess.TimeoutExpired:
+        return jsonify({
+            'status': 'error',
+            'message': 'Whitelist saved to disk, but live apply timed out.',
+        }), 500
+    except Exception as e:
+        log.error("Failed to save/apply whitelist: %s", e)
+        return jsonify({
+            'status': 'error',
+            'message': f'Failed to apply whitelist: {str(e)}',
+        }), 500
+    finally:
+        try:
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_fd.close()
+
+    readonly_list = [b['ip'] for b in builtin_entries] + [e['ip'] for e in env_entries]
+    covered_list = readonly_list + [e['ip'] for e in canonical_entries if e['enabled']]
+    return jsonify({
+        'status': 'success',
+        'message': 'Whitelist saved and applied.',
+        'entries': canonical_entries,
+        'warnings': warnings,
+        'client_ip_covered': is_ip_covered_by_entries(client_ip, covered_list),
+        'client_ip_covered_readonly': is_ip_covered_by_entries(client_ip, readonly_list),
+    })
+
 @api_bp.route('/dm-api/services', methods=['GET'])
 @login_required
 def api_services():
@@ -413,13 +629,7 @@ def check_domains_batch():
 @login_required
 def apply_config_stream():
     def generate():
-        for candidate in ['.venv/bin/python3', 'venv/bin/python3', 'python3']:
-            if candidate.startswith('python') or os.path.isfile(os.path.join(BASE_DIR, candidate)):
-                python_cmd = candidate if candidate.startswith('python') else os.path.join(BASE_DIR, candidate)
-                break
-        else:
-            python_cmd = 'python3'
-
+        python_cmd = _get_python_cmd()
         local_env = get_subprocess_env()
 
         process = subprocess.Popen(

@@ -58,14 +58,14 @@ crowdsec-ban: ## Ban an IP address manually (usage: make crowdsec-ban 1.2.3.4)
 	done
 
 ##@help crowdsec-whitelist
-## Manages CrowdSec whitelisted IPs/CIDRs (.env, ip-whitelist.yaml, Traefik config & live reload).
+## Manages CrowdSec whitelisted IPs/CIDRs (config/crowdsec/whitelist.csv, ip-whitelist.yaml, Traefik config & live reload).
 ## - Interactive menu: make crowdsec-whitelist
 ## - List entries:     make crowdsec-whitelist list
-## - Add IP/CIDR:      make crowdsec-whitelist add 1.2.3.4 10.20.30.0/24
+## - Add IP/CIDR:      make crowdsec-whitelist add 1.2.3.4 10.20.30.0/24 [COMMENT="Office VPN"]
 ## - Remove IP/CIDR:   make crowdsec-whitelist remove 1.2.3.4
 .PHONY: crowdsec-whitelist
 crowdsec-whitelist: ## Manage CrowdSec IP whitelist (interactive, list, add, remove)
-	@$(PYTHON) scripts/crowdsec-whitelist.py $(SERVICE_ARGS)
+	@$(PYTHON) scripts/crowdsec-whitelist.py $(SERVICE_ARGS) $(if $(COMMENT),--comment '$(subst ','\'',$(COMMENT))')
 
 
 ##@help crowdsec-appsec
