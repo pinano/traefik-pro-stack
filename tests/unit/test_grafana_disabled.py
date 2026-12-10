@@ -1,7 +1,10 @@
-import subprocess
 import os
-import yaml
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
+import yaml
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
@@ -81,6 +84,9 @@ def test_redis_exporter_excluded_when_grafana_disabled():
     Verify that redis-exporter is defined in observability compose and not in security compose,
     ensuring it does not boot when GRAFANA_ENABLED=false.
     """
+    if not shutil.which("docker"):
+        pytest.skip("docker CLI not available")
+
     proc = subprocess.run(
         ['bash', '-c', 'source scripts/compose-files.sh && docker compose $COMPOSE_FILES config --services'],
         cwd=PROJECT_ROOT,
