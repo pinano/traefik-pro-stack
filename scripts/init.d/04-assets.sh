@@ -129,6 +129,16 @@ if [ -f ./config/crowdsec/captcha_keys.csv ]; then
     chmod 600 ./config/crowdsec/captcha_keys.csv 2>/dev/null || true
 fi
 
+# CrowdSec whitelist CSV (seed from .dist only if missing)
+WHITELIST_CSV="./config/crowdsec/whitelist.csv"
+if [ -d "$WHITELIST_CSV" ]; then
+    rm -rf "$WHITELIST_CSV"
+fi
+if [ ! -f "$WHITELIST_CSV" ] && [ -f "${WHITELIST_CSV}.dist" ]; then
+    cp "${WHITELIST_CSV}.dist" "$WHITELIST_CSV"
+    chmod 644 "$WHITELIST_CSV" 2>/dev/null || true
+fi
+
 # echo "🔒 Configuring ACME environment..."
 TRAEFIK_CERT_RESOLVER="le" # Default to 'le'
 

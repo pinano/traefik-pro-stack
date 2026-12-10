@@ -198,7 +198,7 @@ if [ -n "$FAILED_DOMAINS" ]; then
     sleep "$DNS_RECHECK_DELAY"
 
     # Unique temp file for collecting errors from the subshell
-    DNS_ERRORS_FILE=$(mktemp /tmp/dns_errors_XXXXXX.txt)
+    DNS_ERRORS_FILE=$(mktemp /tmp/dns_errors_XXXXXX)
     trap 'rm -f "$DNS_ERRORS_FILE"' EXIT INT TERM
 
     echo ""

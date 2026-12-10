@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-Console manager for CrowdSec IP/CIDR whitelist (CROWDSEC_WHITELIST_IPS).
-Persists changes in-place to .env, updates config/crowdsec/parsers/ip-whitelist.yaml,
-regenerates Traefik dynamic config, reloads CrowdSec (SIGHUP), and clears any
-active CrowdSec/Redis bans for newly whitelisted entries.
+Unified manager for CrowdSec IP/CIDR whitelist.
+Uses config/crowdsec/whitelist.csv as the single writable source of truth,
+merges read-only CROWDSEC_WHITELIST_IPS from .env and built-in internal ranges,
+renders config/crowdsec/parsers/ip-whitelist.yaml, regenerates Traefik dynamic
+config, reloads CrowdSec (SIGHUP), and clears active CrowdSec/Redis bans for
+newly whitelisted entries.
 """
 
+from __future__ import annotations
+
+import csv
 import ipaddress
 import os
 import re
@@ -17,9 +22,23 @@ from pathlib import Path
 DEFAULT_IPS = ["127.0.0.1"]
 DEFAULT_CIDRS = ["172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"]
 BUILTIN_SET = set(DEFAULT_IPS + DEFAULT_CIDRS)
+BUILTIN_NETWORKS = [ipaddress.ip_network(x, strict=False) for x in DEFAULT_IPS + DEFAULT_CIDRS]
+WHITELIST_CSV_REL = Path("config/crowdsec/whitelist.csv")
 
 
-def validate_entry(raw: str) -> tuple[str, bool]:
+def is_covered_by_builtin(canonical_ip: str) -> bool:
+    """Return True if an IP or CIDR is identical to or strictly inside a built-in internal range."""
+    try:
+        net = ipaddress.ip_network(canonical_ip, strict=False)
+    except ValueError:
+        return False
+    return any(net.version == b.version and net.subnet_of(b) for b in BUILTIN_NETWORKS)
+MIN_IPV4_PREFIX = 16
+MIN_IPV6_PREFIX = 48
+MAX_COMMENT_LEN = 120
+
+
+def validate_entry(raw: str, enforce_min_prefix: bool = False) -> tuple[str, bool]:
     """
     Validate and normalize an IP address or CIDR network.
     Returns (canonical_str, was_normalized). Raises ValueError on invalid or unsafe input.
@@ -34,6 +53,15 @@ def validate_entry(raw: str) -> tuple[str, bool]:
             raise ValueError(
                 f"Prefix '/0' ({cleaned}) is not allowed because it would whitelist the entire internet."
             )
+        if enforce_min_prefix:
+            if net.version == 4 and net.prefixlen < MIN_IPV4_PREFIX:
+                raise ValueError(
+                    f"IPv4 CIDR prefix must be /{MIN_IPV4_PREFIX} or narrower (got /{net.prefixlen})."
+                )
+            if net.version == 6 and net.prefixlen < MIN_IPV6_PREFIX:
+                raise ValueError(
+                    f"IPv6 CIDR prefix must be /{MIN_IPV6_PREFIX} or narrower (got /{net.prefixlen})."
+                )
         canonical = str(net)
         return canonical, (canonical != cleaned)
 
@@ -42,9 +70,36 @@ def validate_entry(raw: str) -> tuple[str, bool]:
     return canonical, (canonical != cleaned)
 
 
-def read_env_vars(env_path: Path) -> dict[str, str]:
+def sanitize_comment(text: str) -> str:
+    """Collapse control/whitespace characters and bound comment length."""
+    cleaned = re.sub(r"[\r\n\t]+", " ", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > MAX_COMMENT_LEN:
+        cleaned = cleaned[:MAX_COMMENT_LEN].rstrip()
+    return cleaned
+
+
+def _match_host_ownership(path: Path, base_dir: Path | None) -> None:
+    """When running as root inside a container, match ownership to config/traefik."""
+    if base_dir is None:
+        return
+    try:
+        if os.geteuid() != 0:
+            return
+        ref_dir = base_dir / "config" / "traefik"
+        if not ref_dir.exists():
+            return
+        st = ref_dir.stat()
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
+def read_env_vars(env_path: Path, allow_missing: bool = False) -> dict[str, str]:
     """Read KEY=VALUE pairs from .env without executing shell syntax."""
     if not env_path.exists():
+        if allow_missing:
+            return {}
         raise FileNotFoundError(
             f"{env_path} not found. Run 'make init' or 'make start' first."
         )
@@ -80,35 +135,120 @@ def parse_whitelist_entries(raw_value: str) -> list[str]:
     return entries
 
 
-def write_whitelist_to_env(env_path: Path, entries: list[str]) -> None:
-    """Update CROWDSEC_WHITELIST_IPS in .env in-place (preserving inode)."""
-    if not env_path.exists():
-        raise FileNotFoundError(
-            f"{env_path} not found. Run 'make init' or 'make start' first."
-        )
-    new_val = ",".join(entries)
-    with open(env_path, "r+", encoding="utf-8") as f:
-        content = f.read()
-        pat = re.compile(r"^CROWDSEC_WHITELIST_IPS=.*$", re.M)
-        if pat.search(content):
-            content = pat.sub(
-                lambda _: f"CROWDSEC_WHITELIST_IPS={new_val}", content, count=1
-            )
-        else:
-            if content and not content.endswith("\n"):
-                content += "\n"
-            content += f"CROWDSEC_WHITELIST_IPS={new_val}\n"
-        f.seek(0)
-        f.write(content)
-        f.truncate()
+def get_env_entries(env_vars: dict[str, str]) -> list[str]:
+    """Extract and normalize CROWDSEC_WHITELIST_IPS entries from .env."""
+    raw = env_vars.get("CROWDSEC_WHITELIST_IPS", "")
+    entries: list[str] = []
+    seen: set[str] = set()
+    for item in parse_whitelist_entries(raw):
+        try:
+            canonical, _ = validate_entry(item)
+        except ValueError:
+            canonical = item
+        if canonical not in seen:
+            entries.append(canonical)
+            seen.add(canonical)
+    return entries
+
+
+def read_whitelist_csv(csv_path: Path) -> list[dict]:
+    """
+    Read config/crowdsec/whitelist.csv into a list of dicts:
+    [{"ip": canonical, "comment": str, "enabled": bool}, ...].
+    """
+    if not csv_path.exists() or csv_path.is_dir():
+        return []
+
+    rows: list[dict] = []
+    with open(csv_path, mode="r", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        for row in reader:
+            if not row:
+                continue
+            first = row[0].strip()
+            if not first:
+                continue
+            comment = sanitize_comment(row[1]) if len(row) > 1 else ""
+            enabled = True
+            candidate = first
+
+            if first.startswith("#"):
+                clean = first.lstrip("#").strip()
+                if not clean or "ip_or_cidr" in clean.lower():
+                    continue
+                try:
+                    canonical, _ = validate_entry(clean)
+                except ValueError:
+                    continue
+                enabled = False
+                candidate = canonical
+            else:
+                try:
+                    canonical, _ = validate_entry(first)
+                except ValueError as exc:
+                    print(
+                        f"   ⚠️  Ignoring invalid whitelist CSV entry '{first}': {exc}",
+                        file=sys.stderr,
+                    )
+                    continue
+                candidate = canonical
+
+            rows.append({"ip": candidate, "comment": comment, "enabled": enabled})
+    return rows
+
+
+def write_whitelist_csv(
+    csv_path: Path, rows: list[dict], base_dir: Path | None = None
+) -> None:
+    """Atomically write whitelist.csv with 0644 permissions and host ownership."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    header = "# ip_or_cidr, comment"
+    fd, tmp_path = tempfile.mkstemp(
+        dir=str(csv_path.parent), prefix=".whitelist.csv.", text=True
+    )
     try:
-        os.chmod(env_path, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(header + "\n\n")
+            writer = csv.writer(f)
+            for row in rows:
+                canonical, _ = validate_entry(row["ip"])
+                ip_val = canonical if row.get("enabled", True) else f"# {canonical}"
+                writer.writerow([ip_val, sanitize_comment(row.get("comment", ""))])
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, 0o644)
+        _match_host_ownership(Path(tmp_path), base_dir)
+        os.replace(tmp_path, csv_path)
+        _match_host_ownership(csv_path, base_dir)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def get_effective_entries(csv_rows: list[dict], env_entries: list[str]) -> list[str]:
+    """Merge enabled CSV rows with read-only .env entries, preserving order."""
+    entries: list[str] = []
+    seen: set[str] = set()
+    for row in csv_rows:
+        if not row.get("enabled", True):
+            continue
+        ip = row["ip"]
+        if ip not in seen:
+            entries.append(ip)
+            seen.add(ip)
+    for ip in env_entries:
+        if ip not in seen:
+            entries.append(ip)
+            seen.add(ip)
+    return entries
 
 
 def render_whitelist_yaml(entries: list[str]) -> str:
-    """Render config/crowdsec/parsers/ip-whitelist.yaml matching 05-local-certs-and-network.sh."""
+    """Render config/crowdsec/parsers/ip-whitelist.yaml."""
     ips = list(DEFAULT_IPS)
     cidrs = list(DEFAULT_CIDRS)
     for entry in entries:
@@ -123,13 +263,13 @@ def render_whitelist_yaml(entries: list[str]) -> str:
         "# ============================================================================",
         "# CrowdSec IP Whitelist - Auto-generated",
         "# ============================================================================",
-        "# This file includes internal network ranges and custom IPs from .env",
+        "# Internal network ranges, config/crowdsec/whitelist.csv, and CROWDSEC_WHITELIST_IPS",
         "# ============================================================================",
         "",
         "name: custom/ip-whitelist",
         'description: "Internal network ranges and user-defined trusted IPs"',
         "whitelist:",
-        '  reason: "Internal network or configured via CROWDSEC_WHITELIST_IPS"',
+        '  reason: "Internal network, whitelist.csv, or CROWDSEC_WHITELIST_IPS"',
     ]
     if ips:
         lines.append("  ip:")
@@ -143,7 +283,9 @@ def render_whitelist_yaml(entries: list[str]) -> str:
     return "\n".join(lines)
 
 
-def write_whitelist_yaml(yaml_path: Path, entries: list[str]) -> bool:
+def write_whitelist_yaml(
+    yaml_path: Path, entries: list[str], base_dir: Path | None = None
+) -> bool:
     """Atomically write ip-whitelist.yaml if changed. Returns True if updated."""
     new_content = render_whitelist_yaml(entries)
     if yaml_path.exists():
@@ -161,7 +303,9 @@ def write_whitelist_yaml(yaml_path: Path, entries: list[str]) -> bool:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(new_content)
         os.chmod(tmp_path, 0o644)
+        _match_host_ownership(Path(tmp_path), base_dir)
         os.replace(tmp_path, yaml_path)
+        _match_host_ownership(yaml_path, base_dir)
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -196,64 +340,118 @@ def _find_container(project: str, service: str) -> str:
     return ""
 
 
-def apply_changes(
+def _reload_crowdsec(cs_id: str) -> bool:
+    try:
+        reload_res = subprocess.run(
+            ["docker", "exec", cs_id, "kill", "-HUP", "1"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return reload_res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def sync_and_apply(
     base_dir: Path,
-    entries: list[str],
+    apply_live: bool = True,
     added_entries: list[str] | None = None,
-    no_apply: bool = False,
-) -> None:
-    """Persist whitelist to .env and YAML, then sync Traefik and reload CrowdSec."""
+    reload_only_if_changed: bool = False,
+) -> int:
+    """
+    Sync config/crowdsec/parsers/ip-whitelist.yaml from whitelist.csv + .env,
+    and optionally regenerate Traefik config, reload CrowdSec, and clear bans.
+    """
     env_path = base_dir / ".env"
+    csv_path = base_dir / WHITELIST_CSV_REL
     yaml_path = base_dir / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml"
 
-    env_vars = read_env_vars(env_path)
-    write_whitelist_to_env(env_path, entries)
+    env_vars = dict(os.environ)
+    env_vars.update(read_env_vars(env_path, allow_missing=True))
 
-    crowdsec_enabled = env_vars.get("CROWDSEC_ENABLE", "true").strip().lower() != "false"
+    csv_rows = read_whitelist_csv(csv_path)
+    env_entries = get_env_entries(env_vars)
+    effective = get_effective_entries(csv_rows, env_entries)
+
+    crowdsec_enabled = (
+        env_vars.get("CROWDSEC_ENABLE", "true").strip().strip('"').strip("'").lower()
+        != "false"
+    )
+    yaml_changed = False
     if crowdsec_enabled:
-        write_whitelist_yaml(yaml_path, entries)
+        yaml_changed = write_whitelist_yaml(yaml_path, effective, base_dir=base_dir)
+        total_entries = len(DEFAULT_IPS) + len(DEFAULT_CIDRS) + len(effective)
+        if effective:
+            print(
+                f"   ✅ CrowdSec whitelist: {total_entries} entries ({len(effective)} custom)."
+            )
+        else:
+            print(f"   ✅ CrowdSec whitelist: {total_entries} entries.")
+    else:
+        print("   ℹ️ CrowdSec is disabled, skipping whitelist generation.")
+        if yaml_path.exists():
+            try:
+                yaml_path.unlink()
+                print("   🗑️ Removed old whitelist file.")
+            except OSError:
+                pass
+        if not apply_live:
+            return 0
 
-    if no_apply:
-        print("   ✅ Saved to .env and ip-whitelist.yaml (--no-apply).")
-        return
+    project = (
+        env_vars.get("PROJECT_NAME", "stack").strip().strip('"').strip("'") or "stack"
+    )
+
+    if not apply_live:
+        if reload_only_if_changed and yaml_changed and crowdsec_enabled:
+            cs_id = _find_container(project, "crowdsec")
+            if cs_id:
+                if _reload_crowdsec(cs_id):
+                    print("   ✔ CrowdSec reloaded (SIGHUP) to apply updated whitelist.")
+                else:
+                    print(
+                        "   ⚠️  Could not send SIGHUP to CrowdSec. Run 'make restart crowdsec' if needed."
+                    )
+        return 0
 
     # 1. Regenerate Traefik dynamic config (Traefik watches and hot-reloads it)
     gen_script = base_dir / "scripts" / "generate-config.py"
     if gen_script.exists():
-        sub_env = os.environ.copy()
-        sub_env.update(env_vars)
-        sub_env["CROWDSEC_WHITELIST_IPS"] = ",".join(entries)
         proc = subprocess.run(
             [sys.executable, str(gen_script)],
             cwd=str(base_dir),
-            env=sub_env,
+            env=env_vars,
             capture_output=True,
             text=True,
         )
+        routers_out = (
+            base_dir / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml"
+        )
+        if routers_out.exists():
+            try:
+                os.chmod(routers_out, 0o644)
+            except OSError:
+                pass
+            _match_host_ownership(routers_out, base_dir)
         if proc.returncode == 0:
             print("   ✅ Traefik dynamic config updated (hot-reload).")
         else:
             err_msg = (proc.stderr or proc.stdout).strip()
-            print(f"   ⚠️  Warning: Could not regenerate Traefik config: {err_msg}")
+            print(f"❌ Could not regenerate Traefik config: {err_msg}", file=sys.stderr)
+            return proc.returncode or 1
 
     if not crowdsec_enabled:
-        print("   ℹ️  CROWDSEC_ENABLE=false — saved to .env only.")
-        return
+        print("   ℹ️  CROWDSEC_ENABLE=false — Traefik updated; CrowdSec skipped.")
+        return 0
 
     # 2. Reload CrowdSec and clear active bans / Redis cache for newly added entries
-    project = env_vars.get("PROJECT_NAME") or "stack"
     cs_id = _find_container(project, "crowdsec")
     if not cs_id:
         print("   ℹ️  CrowdSec is not running — changes saved for next 'make start'.")
-        return
+        return 0
 
-    reload_res = subprocess.run(
-        ["docker", "exec", cs_id, "kill", "-HUP", "1"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if reload_res.returncode == 0:
+    if _reload_crowdsec(cs_id):
         print("   ✅ CrowdSec reloaded (SIGHUP) — whitelist active.")
     else:
         print(
@@ -263,45 +461,81 @@ def apply_changes(
     if added_entries:
         redis_id = _find_container(project, "redis")
         redis_pw = env_vars.get("REDIS_PASSWORD", "")
+        valkey_keys: list[str] = []
+        had_unban_failure = False
+
         for entry in added_entries:
             flag = "--range" if "/" in entry else "--ip"
-            subprocess.run(
-                ["docker", "exec", cs_id, "cscli", "decisions", "delete", flag, entry],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if redis_id and "/" not in entry:
-                cmd = ["docker", "exec"]
-                if redis_pw:
-                    cmd += ["-e", f"REDISCLI_AUTH={redis_pw}"]
-                cmd += [
-                    redis_id,
-                    "valkey-cli",
-                    "--no-auth-warning",
-                    "-n",
-                    "0",
-                    "DEL",
-                    entry,
-                    f"{entry}_captcha",
-                ]
-                subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        print("   🧹 Cleared any active CrowdSec/Redis bans for newly whitelisted IP(s).")
+            try:
+                res = subprocess.run(
+                    ["docker", "exec", cs_id, "cscli", "decisions", "delete", flag, entry],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if res.returncode != 0:
+                    had_unban_failure = True
+                    err_detail = (res.stderr or res.stdout).strip()
+                    print(
+                        f"   ⚠️  Warning: Could not clear CrowdSec decisions for '{entry}': {err_detail or f'exit {res.returncode}'}"
+                    )
+            except (OSError, subprocess.SubprocessError) as exc:
+                had_unban_failure = True
+                print(
+                    f"   ⚠️  Warning: Timed out or failed clearing CrowdSec decisions for '{entry}': {exc}"
+                )
+
+            if "/" not in entry:
+                valkey_keys.extend([entry, f"{entry}_captcha"])
+
+        if redis_id and valkey_keys:
+            cmd = ["docker", "exec"]
+            if redis_pw:
+                cmd += ["-e", f"REDISCLI_AUTH={redis_pw}"]
+            cmd += [
+                redis_id,
+                "valkey-cli",
+                "--no-auth-warning",
+                "-n",
+                "0",
+                "DEL",
+                *valkey_keys,
+            ]
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                if res.returncode != 0:
+                    had_unban_failure = True
+                    err_detail = (res.stderr or res.stdout).strip()
+                    print(
+                        f"   ⚠️  Warning: Could not clear Valkey ban cache: {err_detail or f'exit {res.returncode}'}"
+                    )
+            except (OSError, subprocess.SubprocessError) as exc:
+                had_unban_failure = True
+                print(f"   ⚠️  Warning: Timed out or failed clearing Valkey ban cache: {exc}")
+
+        if not had_unban_failure:
+            print("   🧹 Cleared any active CrowdSec/Redis bans for newly whitelisted IP(s).")
+
+    return 0
 
 
-def print_whitelist(entries: list[str]) -> None:
-    """Display built-in internal ranges and custom whitelist entries."""
+def print_whitelist(csv_rows: list[dict], env_entries: list[str]) -> None:
+    """Display built-in internal ranges, .env entries (read-only), and CSV entries."""
     print("")
     print("CrowdSec Whitelist")
     print("──────────────────")
     print(f"Built-in (always trusted): {', '.join(DEFAULT_IPS + DEFAULT_CIDRS)}")
+    if env_entries:
+        print(f"From .env CROWDSEC_WHITELIST_IPS (read-only): {', '.join(env_entries)}")
     print("")
-    if entries:
-        print(f"Custom entries ({len(entries)}):")
-        for idx, entry in enumerate(entries, 1):
-            print(f"  [{idx}] {entry}")
+    if csv_rows:
+        print(f"Managed entries in {WHITELIST_CSV_REL} ({len(csv_rows)}):")
+        for idx, row in enumerate(csv_rows, 1):
+            comment_str = f"  # {row['comment']}" if row.get("comment") else ""
+            disabled_str = " (disabled)" if not row.get("enabled", True) else ""
+            print(f"  [{idx}] {row['ip']}{disabled_str}{comment_str}")
     else:
-        print("Custom entries: (none)")
+        print(f"Managed entries in {WHITELIST_CSV_REL}: (none)")
     print("")
 
 
@@ -323,13 +557,20 @@ def _matches_for_removal(candidate: str, existing: str) -> bool:
     return False
 
 
-def cmd_add(base_dir: Path, raw_args: list[str], no_apply: bool = False) -> int:
+def cmd_add(
+    base_dir: Path,
+    raw_args: list[str],
+    comment: str = "",
+    no_apply: bool = False,
+) -> int:
     if not raw_args:
         print("❌ Specify at least one IP or CIDR to add.", file=sys.stderr)
         return 1
 
-    env_vars = read_env_vars(base_dir / ".env")
-    entries = parse_whitelist_entries(env_vars.get("CROWDSEC_WHITELIST_IPS", ""))
+    env_vars = read_env_vars(base_dir / ".env", allow_missing=True)
+    env_entries = get_env_entries(env_vars)
+    csv_path = base_dir / WHITELIST_CSV_REL
+    csv_rows = read_whitelist_csv(csv_path)
 
     validated: list[str] = []
     for raw in raw_args:
@@ -342,24 +583,53 @@ def cmd_add(base_dir: Path, raw_args: list[str], no_apply: bool = False) -> int:
             print(f"   ℹ️  Normalized '{raw}' -> '{canonical}'.")
         validated.append(canonical)
 
+    clean_comment = sanitize_comment(comment)
     added: list[str] = []
+    changed = False
+
     for item in validated:
-        if item in BUILTIN_SET:
+        if item in BUILTIN_SET or is_covered_by_builtin(item):
             print(f"   ℹ️  '{item}' is already covered by built-in ranges.")
             continue
-        if item in entries:
-            print(f"   ℹ️  '{item}' is already in CROWDSEC_WHITELIST_IPS.")
+        if item in env_entries:
+            print(f"   ℹ️  '{item}' is already configured in .env (CROWDSEC_WHITELIST_IPS).")
             continue
-        entries.append(item)
-        added.append(item)
 
-    if not added:
+        existing_row = next((r for r in csv_rows if r["ip"] == item), None)
+        if existing_row is not None:
+            if existing_row.get("enabled", True):
+                if clean_comment and existing_row.get("comment") != clean_comment:
+                    existing_row["comment"] = clean_comment
+                    changed = True
+                print(f"   ℹ️  '{item}' is already in {WHITELIST_CSV_REL}.")
+                continue
+            existing_row["enabled"] = True
+            if clean_comment:
+                existing_row["comment"] = clean_comment
+            added.append(item)
+            changed = True
+        else:
+            csv_rows.append({"ip": item, "comment": clean_comment, "enabled": True})
+            added.append(item)
+            changed = True
+
+    if not changed:
         print("No changes made.")
         return 0
 
-    apply_changes(base_dir, entries, added_entries=added, no_apply=no_apply)
-    print(f"✅ Added to whitelist: {', '.join(added)}")
-    return 0
+    write_whitelist_csv(csv_path, csv_rows, base_dir=base_dir)
+    rc = sync_and_apply(
+        base_dir,
+        apply_live=not no_apply,
+        added_entries=added,
+    )
+    if no_apply:
+        print(f"   ✅ Saved to {WHITELIST_CSV_REL} and ip-whitelist.yaml (--no-apply).")
+    if added:
+        print(f"✅ Added to whitelist: {', '.join(added)}")
+    else:
+        print(f"✅ Updated comment in {WHITELIST_CSV_REL}.")
+    return rc
 
 
 def cmd_remove(base_dir: Path, raw_args: list[str], no_apply: bool = False) -> int:
@@ -367,48 +637,57 @@ def cmd_remove(base_dir: Path, raw_args: list[str], no_apply: bool = False) -> i
         print("❌ Specify at least one IP, CIDR, or # to remove.", file=sys.stderr)
         return 1
 
-    env_vars = read_env_vars(base_dir / ".env")
-    entries = parse_whitelist_entries(env_vars.get("CROWDSEC_WHITELIST_IPS", ""))
+    env_vars = read_env_vars(base_dir / ".env", allow_missing=True)
+    env_entries = get_env_entries(env_vars)
+    csv_path = base_dir / WHITELIST_CSV_REL
+    csv_rows = read_whitelist_csv(csv_path)
 
     removed: list[str] = []
     for raw in raw_args:
         token = raw.strip()
         if token.isdigit():
             idx = int(token)
-            if 1 <= idx <= len(entries):
-                target = entries[idx - 1]
-                entries.pop(idx - 1)
-                removed.append(target)
+            if 1 <= idx <= len(csv_rows):
+                target = csv_rows.pop(idx - 1)
+                removed.append(target["ip"])
             else:
-                print(f"   ⚠️  Index #{idx} out of range (1..{len(entries)}).")
+                print(f"   ⚠️  Index #{idx} out of range (1..{len(csv_rows)}).")
             continue
 
-        if token in BUILTIN_SET:
-            print(f"   ⚠️  '{token}' is a built-in internal range and cannot be removed.")
-            continue
-
-        matched = [e for e in entries if _matches_for_removal(token, e)]
+        matched = [r for r in csv_rows if _matches_for_removal(token, r["ip"])]
         if not matched:
-            print(f"   ⚠️  '{token}' not found in custom whitelist.")
+            if token in BUILTIN_SET or is_covered_by_builtin(token):
+                print(f"   ⚠️  '{token}' is covered by a built-in internal range and cannot be removed.")
+            elif any(_matches_for_removal(token, e) for e in env_entries):
+                print(
+                    f"   ⚠️  '{token}' is defined in .env (CROWDSEC_WHITELIST_IPS); edit .env directly to remove it."
+                )
+            else:
+                print(f"   ⚠️  '{token}' not found in {WHITELIST_CSV_REL}.")
             continue
         for m in matched:
-            entries.remove(m)
-            removed.append(m)
+            csv_rows.remove(m)
+            removed.append(m["ip"])
 
     if not removed:
         print("No entries removed.")
         return 1
 
-    apply_changes(base_dir, entries, added_entries=None, no_apply=no_apply)
+    write_whitelist_csv(csv_path, csv_rows, base_dir=base_dir)
+    rc = sync_and_apply(base_dir, apply_live=not no_apply, added_entries=None)
+    if no_apply:
+        print(f"   ✅ Saved to {WHITELIST_CSV_REL} and ip-whitelist.yaml (--no-apply).")
     print(f"✅ Removed from whitelist: {', '.join(removed)}")
-    return 0
+    return rc
 
 
 def cmd_interactive(base_dir: Path, no_apply: bool = False) -> int:
+    csv_path = base_dir / WHITELIST_CSV_REL
     while True:
-        env_vars = read_env_vars(base_dir / ".env")
-        entries = parse_whitelist_entries(env_vars.get("CROWDSEC_WHITELIST_IPS", ""))
-        print_whitelist(entries)
+        env_vars = read_env_vars(base_dir / ".env", allow_missing=True)
+        env_entries = get_env_entries(env_vars)
+        csv_rows = read_whitelist_csv(csv_path)
+        print_whitelist(csv_rows, env_entries)
         print("Actions: [a] Add IP/CIDR   [r] Remove (# or IP/CIDR)   [q] Quit")
         try:
             choice = input("> ").strip().lower()
@@ -420,7 +699,9 @@ def cmd_interactive(base_dir: Path, no_apply: bool = False) -> int:
             return 0
         if choice in ("a", "add"):
             try:
-                raw_input_val = input("IP(s) or CIDR(s) to add (space or comma separated): ").strip()
+                raw_input_val = input(
+                    "IP(s) or CIDR(s) to add (space or comma separated): "
+                ).strip()
             except (EOFError, KeyboardInterrupt):
                 print("")
                 return 0
@@ -428,11 +709,13 @@ def cmd_interactive(base_dir: Path, no_apply: bool = False) -> int:
             if tokens:
                 cmd_add(base_dir, tokens, no_apply=no_apply)
         elif choice in ("r", "rm", "remove", "del", "delete"):
-            if not entries:
-                print("   ℹ️  Custom whitelist is already empty.")
+            if not csv_rows:
+                print(f"   ℹ️  {WHITELIST_CSV_REL} is already empty.")
                 continue
             try:
-                raw_input_val = input("Entry # or IP/CIDR to remove (space or comma separated): ").strip()
+                raw_input_val = input(
+                    "Entry # or IP/CIDR to remove (space or comma separated): "
+                ).strip()
             except (EOFError, KeyboardInterrupt):
                 print("")
                 return 0
@@ -441,6 +724,53 @@ def cmd_interactive(base_dir: Path, no_apply: bool = False) -> int:
                 cmd_remove(base_dir, tokens, no_apply=no_apply)
         else:
             print("   ⚠️  Unknown option. Use a, r, or q.")
+
+
+def _parse_add_args(rest: list[str]) -> tuple[list[str], str]:
+    items: list[str] = []
+    comment = ""
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--comment":
+            if i + 1 >= len(rest):
+                raise ValueError("--comment requires a value.")
+            comment = rest[i + 1]
+            i += 2
+        elif arg.startswith("--comment="):
+            comment = arg.split("=", 1)[1]
+            i += 1
+        else:
+            items.append(arg)
+            i += 1
+    return items, comment
+
+
+def _parse_sync_args(rest: list[str]) -> tuple[bool, bool, list[str]]:
+    apply_live = False
+    reload_only_if_changed = False
+    added: list[str] = []
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--apply":
+            apply_live = True
+            i += 1
+        elif arg == "--reload-if-changed":
+            reload_only_if_changed = True
+            i += 1
+        elif arg == "--added":
+            if i + 1 < len(rest):
+                added.extend(parse_whitelist_entries(rest[i + 1]))
+                i += 2
+            else:
+                i += 1
+        elif arg.startswith("--added="):
+            added.extend(parse_whitelist_entries(arg.split("=", 1)[1]))
+            i += 1
+        else:
+            i += 1
+    return apply_live, reload_only_if_changed, added
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -458,31 +788,54 @@ def main(argv: list[str] | None = None) -> int:
         if not filtered_args:
             if sys.stdin.isatty():
                 return cmd_interactive(base_dir, no_apply=no_apply)
-            env_vars = read_env_vars(base_dir / ".env")
-            entries = parse_whitelist_entries(env_vars.get("CROWDSEC_WHITELIST_IPS", ""))
-            print_whitelist(entries)
-            print("Tip: make crowdsec-whitelist add <ip|cidr> | remove <ip|cidr> | list")
+            env_vars = read_env_vars(base_dir / ".env", allow_missing=True)
+            print_whitelist(
+                read_whitelist_csv(base_dir / WHITELIST_CSV_REL),
+                get_env_entries(env_vars),
+            )
+            print(
+                'Tip: make crowdsec-whitelist add <ip|cidr> [COMMENT="label"] | remove <ip|cidr|#> | list'
+            )
             return 0
 
         subcmd = filtered_args[0].lower()
         rest = filtered_args[1:]
 
         if subcmd in ("list", "ls", "show"):
-            env_vars = read_env_vars(base_dir / ".env")
-            entries = parse_whitelist_entries(env_vars.get("CROWDSEC_WHITELIST_IPS", ""))
-            print_whitelist(entries)
-            print("Usage: make crowdsec-whitelist [list | add <ip|cidr>... | remove <ip|cidr|#>]")
+            env_vars = read_env_vars(base_dir / ".env", allow_missing=True)
+            print_whitelist(
+                read_whitelist_csv(base_dir / WHITELIST_CSV_REL),
+                get_env_entries(env_vars),
+            )
+            print(
+                'Usage: make crowdsec-whitelist [list | add <ip|cidr>... [COMMENT="label"] | remove <ip|cidr|#>]'
+            )
             return 0
+        if subcmd == "sync":
+            apply_live, reload_if_changed, added = _parse_sync_args(rest)
+            return sync_and_apply(
+                base_dir,
+                apply_live=(apply_live and not no_apply),
+                added_entries=added or None,
+                reload_only_if_changed=reload_if_changed,
+            )
         if subcmd == "add":
-            return cmd_add(base_dir, rest, no_apply=no_apply)
+            try:
+                items, comment = _parse_add_args(rest)
+            except ValueError as exc:
+                print(f"❌ {exc}", file=sys.stderr)
+                return 1
+            return cmd_add(base_dir, items, comment=comment, no_apply=no_apply)
         if subcmd in ("remove", "rm", "del", "delete"):
             return cmd_remove(base_dir, rest, no_apply=no_apply)
         if subcmd in ("-h", "--help", "help"):
-            print("Usage: make crowdsec-whitelist [list | add <ip|cidr>... | remove <ip|cidr|#>]")
+            print(
+                'Usage: make crowdsec-whitelist [list | add <ip|cidr>... [COMMENT="label"] | remove <ip|cidr|#> | sync [--apply]]'
+            )
             return 0
 
         print(
-            f"❌ Unknown subcommand '{subcmd}'. Use: list, add <ip|cidr>, remove <ip|cidr|#>",
+            f"❌ Unknown subcommand '{subcmd}'. Use: list, add <ip|cidr>, remove <ip|cidr|#>, sync",
             file=sys.stderr,
         )
         return 1

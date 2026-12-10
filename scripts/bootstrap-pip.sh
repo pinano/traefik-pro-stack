@@ -40,7 +40,7 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-TMP_GET_PIP=$(mktemp /tmp/get-pip.XXXXXX.py)
+TMP_GET_PIP=$(mktemp /tmp/get-pip.XXXXXX)
 trap 'rm -f "$TMP_GET_PIP"' EXIT
 
 curl -sS "$GET_PIP_URL" -o "$TMP_GET_PIP"

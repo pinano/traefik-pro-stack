@@ -85,76 +85,14 @@ echo "── [4/6] 🌐 Preparing network & security layer ───────
 WHITELIST_FILE="./config/crowdsec/parsers/ip-whitelist.yaml"
 
 if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
-    
-    # Initialize lists with default internal ranges
-    declare -a IPS_LIST=("127.0.0.1")
-    declare -a CIDRS_LIST=("172.16.0.0/12" "10.0.0.0/8" "192.168.0.0/16")
-    
-    # Add custom entries from .env if present
-    CUSTOM_ENTRY_COUNT=0
-    if [ -n "$CROWDSEC_WHITELIST_IPS" ]; then
-        IFS=',' read -ra ENTRIES <<< "$CROWDSEC_WHITELIST_IPS"
-        for entry in "${ENTRIES[@]}"; do
-            entry=$(echo "$entry" | xargs) # Trim
-            if [ -n "$entry" ]; then
-                if [[ "$entry" == *"/"* ]]; then
-                    CIDRS_LIST+=("$entry")
-                    CUSTOM_ENTRY_COUNT=$((CUSTOM_ENTRY_COUNT + 1))
-                else
-                    IPS_LIST+=("$entry")
-                    CUSTOM_ENTRY_COUNT=$((CUSTOM_ENTRY_COUNT + 1))
-                fi
-            fi
-        done
-    fi
-
-    # Build the YAML whitelist file in a temporary location next to the target
-    # (atomic write, audit M2)
-    mkdir -p ./config/crowdsec/parsers
-    TMP_WHITELIST=$(mktemp "./config/crowdsec/parsers/.ip-whitelist.yaml.XXXXXX")
-    
-    cat > "$TMP_WHITELIST" << 'EOF'
-# ============================================================================
-# CrowdSec IP Whitelist - Auto-generated
-# ============================================================================
-# This file includes internal network ranges and custom IPs from .env
-# ============================================================================
-
-name: custom/ip-whitelist
-description: "Internal network ranges and user-defined trusted IPs"
-whitelist:
-  reason: "Internal network or configured via CROWDSEC_WHITELIST_IPS"
-EOF
-
-    # Write IP section
-    if [ ${#IPS_LIST[@]} -gt 0 ]; then
-        echo "  ip:" >> "$TMP_WHITELIST"
-        for ip in "${IPS_LIST[@]}"; do
-            echo "    - \"$ip\"" >> "$TMP_WHITELIST"
-        done
-    fi
-
-    # Write CIDR section
-    if [ ${#CIDRS_LIST[@]} -gt 0 ]; then
-        echo "  cidr:" >> "$TMP_WHITELIST"
-        for cidr in "${CIDRS_LIST[@]}"; do
-            echo "    - \"$cidr\"" >> "$TMP_WHITELIST"
-        done
-    fi
-
-    # Only overwrite the real file if content changed
-    if [ -f "$WHITELIST_FILE" ] && cmp -s "$TMP_WHITELIST" "$WHITELIST_FILE"; then
-        rm "$TMP_WHITELIST"
+    if [ -f ".venv/bin/python3" ]; then
+        WL_PYTHON_CMD=".venv/bin/python3"
+    elif [ -f "venv/bin/python3" ]; then
+        WL_PYTHON_CMD="venv/bin/python3"
     else
-        mv -f "$TMP_WHITELIST" "$WHITELIST_FILE"
+        WL_PYTHON_CMD="python3"
     fi
-    
-    TOTAL_ENTRIES=$((${#IPS_LIST[@]} + ${#CIDRS_LIST[@]}))
-    if [ $CUSTOM_ENTRY_COUNT -gt 0 ]; then
-        echo "   ✅ CrowdSec whitelist: $TOTAL_ENTRIES entries ($CUSTOM_ENTRY_COUNT custom)."
-    else
-        echo "   ✅ CrowdSec whitelist: $TOTAL_ENTRIES entries."
-    fi
+    "$WL_PYTHON_CMD" ./scripts/crowdsec-whitelist.py sync
 else
     echo "   ℹ️ CrowdSec is disabled, skipping whitelist generation."
     # Remove old whitelist if it exists to avoid stale entries

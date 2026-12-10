@@ -318,6 +318,7 @@ make validate         # Check .env for errors
 make health           # Run diagnostics
 make crowdsec-decisions      # List active bans
 make crowdsec-unban 1.2.3.4  # Unban an IP
+make crowdsec-whitelist      # Manage IP whitelist (config/crowdsec/whitelist.csv)
 make crowdsec-db-stats       # Database size & connections
 make crowdsec-db-shell       # Interactive psql
 make certs-info            # Certificate status
@@ -341,7 +342,7 @@ make help                  # Full command list
 
 **CrowdSec blocking legitimate traffic?**
 
-- Add IPs to `CROWDSEC_WHITELIST_IPS` in `.env`.
+- Add IPs from the Dashboard (**IP Whitelist** card) or via `make crowdsec-whitelist add <ip|cidr>`, stored in `config/crowdsec/whitelist.csv` (legacy read-only `CROWDSEC_WHITELIST_IPS` in `.env` is also honored).
 - Disable `CROWDSEC_RATE_LIMIT_BAN_ENABLE` if AJAX-heavy apps trigger false positives.
 
 **High memory usage?**
@@ -474,7 +475,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `CROWDSEC_ENROLLMENT_KEY` | CrowdSec | — | CrowdSec Console enrollment key. |
 | `CROWDSEC_APPSEC_ENABLE` | CrowdSec | `true` | WAF payload inspector toggle. |
 | `CROWDSEC_COLLECTIONS` | CrowdSec | — | Space-separated hub collections. |
-| `CROWDSEC_WHITELIST_IPS` | CrowdSec | — | Comma-separated IPs/CIDRs to bypass blocks. |
+| `CROWDSEC_WHITELIST_IPS` | CrowdSec | — | Comma-separated IPs/CIDRs (read-only `.env` fallback; prefer Dashboard / `whitelist.csv`). |
 | `CROWDSEC_CAPTCHA_GRACE_PERIOD` | CrowdSec | `3600` | Seconds after CAPTCHA solve before re-challenge. |
 | `CROWDSEC_RATE_LIMIT_BAN_ENABLE` | CrowdSec | `true` | Toggle `traefik-flood-429` ban scenario. |
 | `TRAEFIK_LISTEN_IP` | Traefik | `0.0.0.0` | Bind address for ports 80/443. |

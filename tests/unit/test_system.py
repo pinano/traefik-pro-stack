@@ -106,11 +106,13 @@ def _load_api_module():
         config_mod.BASE_DIR = ""
         config_mod.GENERATE_CONFIG_SCRIPT = ""
         config_mod.RESTART_INTERNAL_SCRIPT = ""
+        config_mod.WHITELIST_SCRIPT = ""
         config_mod.DASHBOARD_SUBDOMAIN = "dashboard"
         config_mod.DOMAIN = "localhost"
         config_mod.TRAEFIK_ACME_ENV_TYPE = "local"
         config_mod.DOMAINS_CSV_PATH = ""
         config_mod.CAPTCHA_CSV_PATH = ""
+        config_mod.WHITELIST_CSV_PATH = ""
         config_mod.ENV = {}
         config_mod.ACME_FILE = ""
         config_mod.read_dotenv = lambda: {}

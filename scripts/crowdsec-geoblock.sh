@@ -63,7 +63,8 @@ if [ $# -lt 2 ]; then
     exit 1
 fi
 
-ACTION="${1,,}"  # lowercase
+ACTION=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+ACTION_UPPER=$(printf '%s' "$ACTION" | tr '[:lower:]' '[:upper:]')
 shift
 COUNTRIES=("$@")
 
@@ -88,7 +89,7 @@ TOTAL_OK=0
 TOTAL_FAIL=0
 
 for RAW_COUNTRY in "${COUNTRIES[@]}"; do
-    COUNTRY="${RAW_COUNTRY^^}"  # uppercase
+    COUNTRY=$(printf '%s' "$RAW_COUNTRY" | tr '[:lower:]' '[:upper:]')
 
     if [[ ! "$COUNTRY" =~ ^[A-Z]{2}$ ]]; then
         error "Invalid country code '${COUNTRY}' — must be 2 letters (ISO 3166-1 alpha-2). Skipping."
@@ -96,16 +97,16 @@ for RAW_COUNTRY in "${COUNTRIES[@]}"; do
         continue
     fi
 
-    LOWER_COUNTRY="${COUNTRY,,}"
+    LOWER_COUNTRY=$(printf '%s' "$COUNTRY" | tr '[:upper:]' '[:lower:]')
     IPDENY_URL="https://www.ipdeny.com/ipblocks/data/aggregated/${LOWER_COUNTRY}-aggregated.zone"
 
     echo ""
     echo -e "${BOLD}══════════════════════════════════════════════${RESET}"
-    echo -e "${BOLD} Country: ${CYAN}${COUNTRY}${RESET}  │  Action: ${YELLOW}${ACTION^^}${RESET}"
+    echo -e "${BOLD} Country: ${CYAN}${COUNTRY}${RESET}  │  Action: ${YELLOW}${ACTION_UPPER}${RESET}"
     echo -e "${BOLD}══════════════════════════════════════════════${RESET}"
 
     info "Fetching IP ranges from IPDeny..."
-    GEORANGES=$(mktemp /tmp/geoblock_ranges_XXXXXX.txt)
+    GEORANGES=$(mktemp /tmp/geoblock_ranges_XXXXXX)
     HTTP_STATUS=$(curl -s -o "$GEORANGES" -w "%{http_code}" "${IPDENY_URL}")
 
     if [[ "$HTTP_STATUS" != "200" ]]; then

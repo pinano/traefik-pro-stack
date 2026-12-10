@@ -129,6 +129,10 @@
     --card-captchas-hover-bg: rgba(245, 158, 11, 0.12);
     --card-captchas-border: rgba(245, 158, 11, 0.18);
 
+    --card-whitelist-bg: rgba(20, 184, 166, 0.07);
+    --card-whitelist-hover-bg: rgba(20, 184, 166, 0.12);
+    --card-whitelist-border: rgba(20, 184, 166, 0.18);
+
     --card-crowdsec-bg: rgba(99, 102, 241, 0.07);
     --card-crowdsec-hover-bg: rgba(99, 102, 241, 0.12);
     --card-crowdsec-border: rgba(99, 102, 241, 0.18);
@@ -196,6 +200,10 @@
     --card-captchas-bg: rgba(245, 158, 11, 0.10);
     --card-captchas-hover-bg: rgba(245, 158, 11, 0.16);
     --card-captchas-border: rgba(245, 158, 11, 0.22);
+
+    --card-whitelist-bg: rgba(20, 184, 166, 0.10);
+    --card-whitelist-hover-bg: rgba(20, 184, 166, 0.16);
+    --card-whitelist-border: rgba(20, 184, 166, 0.22);
 
     --card-crowdsec-bg: rgba(99, 102, 241, 0.10);
     --card-crowdsec-hover-bg: rgba(99, 102, 241, 0.16);
@@ -1499,6 +1507,16 @@ select.data-input:focus {
     --card-border: var(--color-amber-500, #f59e0b);
 }
 
+.app-card.card-whitelist {
+    --card-background-color: var(--card-whitelist-bg);
+    --card-border: var(--card-whitelist-border);
+}
+
+.app-card.card-whitelist:not(.disabled):hover {
+    --card-background-color: var(--card-whitelist-hover-bg);
+    --card-border: var(--color-teal-500, #0d9488);
+}
+
 .app-card.card-crowdsec {
     --card-background-color: var(--card-crowdsec-bg);
     --card-border: var(--card-crowdsec-border);
@@ -1596,6 +1614,10 @@ select.data-input:focus {
 
 .app-icon-captchas {
     color: #f59e0b;
+}
+
+.app-icon-whitelist {
+    color: #0d9488;
 }
 
 .app-icon-disabled {
@@ -2870,4 +2892,168 @@ select.data-input:focus {
     height: 1.1rem;
     color: var(--warning-color);
     flex-shrink: 0;
+}
+
+/* ====================================================================== */
+/* IP WHITELIST VIEW                                                      */
+/* ====================================================================== */
+
+.table-tools-between {
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.whitelist-actions-group {
+    flex-wrap: wrap;
+}
+
+#whitelist-table th:nth-child(1),
+#whitelist-table td:nth-child(1) {
+    width: 8%;
+    text-align: center;
+}
+
+#whitelist-table th:nth-child(2),
+#whitelist-table td:nth-child(2) {
+    width: 38%;
+}
+
+#whitelist-table th:nth-child(3),
+#whitelist-table td:nth-child(3) {
+    width: 46%;
+}
+
+#whitelist-table th:nth-child(4),
+#whitelist-table td:nth-child(4) {
+    width: 8%;
+    text-align: center;
+}
+
+.whitelist-ip-input {
+    font-family: 'JetBrains Mono', 'Fira Code', 'Monaco', monospace;
+}
+
+.whitelist-enabled-toggle {
+    width: 1.1rem;
+    height: 1.1rem;
+    cursor: pointer;
+    accent-color: var(--color-teal-600, #0d9488);
+}
+
+.row-disabled-tint {
+    opacity: 0.62;
+}
+
+.whitelist-readonly-panel {
+    margin-top: 1.5rem;
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+}
+
+.whitelist-readonly-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.85rem 1.25rem;
+    cursor: pointer;
+    user-select: none;
+    background-color: var(--header-bg);
+    color: var(--text-color);
+    font-weight: 600;
+    list-style: none;
+}
+
+.whitelist-readonly-summary::-webkit-details-marker {
+    display: none;
+}
+
+.whitelist-readonly-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.whitelist-readonly-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.whitelist-readonly-item {
+    display: grid;
+    grid-template-columns: minmax(180px, 32%) 1fr auto;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.65rem 1.25rem;
+    border-top: 1px solid var(--border-color);
+    font-size: 0.875rem;
+}
+
+.whitelist-readonly-ip {
+    font-family: 'JetBrains Mono', 'Fira Code', 'Monaco', monospace;
+    font-weight: 600;
+    color: var(--text-color);
+}
+
+.whitelist-readonly-comment {
+    color: var(--text-muted);
+}
+
+.whitelist-readonly-empty {
+    padding: 1rem 1.25rem;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.whitelist-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.whitelist-badge-count {
+    background-color: var(--neutral-alt-bg);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+}
+
+.whitelist-badge-builtin {
+    background-color: var(--color-sky-100);
+    color: var(--color-sky-700);
+}
+
+.whitelist-badge-env {
+    background-color: var(--color-amber-100);
+    color: var(--color-amber-800);
+}
+
+[data-theme="dark"] .whitelist-badge-builtin {
+    background-color: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+}
+
+[data-theme="dark"] .whitelist-badge-env {
+    background-color: rgba(245, 158, 11, 0.18);
+    color: #fcd34d;
+}
+
+@media (max-width: 768px) {
+    #whitelist-table th,
+    #whitelist-table td {
+        width: 100% !important;
+        text-align: left !important;
+    }
+
+    .whitelist-readonly-item {
+        grid-template-columns: 1fr auto;
+    }
+
+    .whitelist-readonly-comment {
+        grid-column: 1 / -1;
+    }
 }

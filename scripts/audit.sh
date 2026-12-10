@@ -96,7 +96,8 @@ if [ -z "${TRAEFIK_TRUSTED_IPS:-}" ] && [ "${TRAEFIK_ACME_ENV_TYPE:-}" = "produc
     warn "TRAEFIK_TRUSTED_IPS empty in production: if this host sits behind a CDN/proxy, CrowdSec sees the CDN's IP, not the client's."
 fi
 # A5: Anubis per-instance memory ceiling (limits are ceilings, not reservations)
-case "${ANUBIS_MEM_LIMIT^^}" in
+ANUBIS_MEM_LIMIT_UPPER=$(printf '%s' "${ANUBIS_MEM_LIMIT:-}" | tr '[:lower:]' '[:upper:]')
+case "$ANUBIS_MEM_LIMIT_UPPER" in
     32M|64M|96M|128M) warn "ANUBIS_MEM_LIMIT=${ANUBIS_MEM_LIMIT} per instance is too low: Anubis OOMs under a PoW flood and traffic fails open. Recommended ≥ 256M." ;;
     "")               info "ANUBIS_MEM_LIMIT unset — compose default (256M) applies" ;;
     *)                ok "Anubis memory limit: ${ANUBIS_MEM_LIMIT} per instance" ;;
