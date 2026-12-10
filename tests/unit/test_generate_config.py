@@ -582,3 +582,55 @@ def test_generate_config_fallback_and_error_pages(tmp_path):
     # Pure redirect domain (noop) must not get error-pages or fallback router
     assert 'error-pages' not in routers['router-old-example-com']['middlewares']
     assert 'fallback-old-example-com' not in routers
+
+
+def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
+    """
+    Tests that /dm-api gets a dedicated priority-1000 dashboard-api router
+    using the AppSec-disabled CrowdSec middleware variant (crowdsec-check-assets*)
+    so large domain batches never hit Coraza's SecArgumentsLimit, while retaining
+    CrowdSec IP bans, CAPTCHA, and full AppSec on the main dashboard router.
+    """
+    def _run(crowdsec_enable, captcha_line=None):
+        sub_dir = tmp_path / f"cs_{crowdsec_enable}_{bool(captcha_line)}"
+        (sub_dir / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+        (sub_dir / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+        (sub_dir / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+        if captcha_line:
+            (sub_dir / 'config' / 'crowdsec' / 'captcha_keys.csv').write_text(
+                "# root_domain, provider, site_key, secret_key\n" + captcha_line
+            )
+
+        env = os.environ.copy()
+        env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
+        env['REDIS_PASSWORD'] = 'test-redis-pass'
+        env['CROWDSEC_ENABLE'] = crowdsec_enable
+        env['DOMAIN'] = 'example.com'
+        env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
+
+        res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(sub_dir), env=env, capture_output=True, text=True)
+        assert res.returncode == 0, f"Script failed: {res.stderr}"
+        with open(sub_dir / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml', 'r') as f:
+            return yaml.safe_load(f)
+
+    # 1. CrowdSec enabled, no CAPTCHA keys
+    cfg_no_cap = _run('true')
+    r1 = cfg_no_cap['http']['routers']['dashboard-api']
+    assert r1['rule'] == "Host(`dashboard.example.com`) && PathPrefix(`/dm-api`)"
+    assert r1['service'] == "dashboard@docker"
+    assert r1['priority'] == 1000
+    assert 'crowdsec-check-assets' in r1['middlewares']
+    assert 'crowdsec-check' not in r1['middlewares']
+    assert 'crowdsec-check' in cfg_no_cap['http']['routers']['router-dashboard-example-com']['middlewares']
+
+    # 2. CrowdSec enabled, with CAPTCHA key for example.com
+    cfg_cap = _run('true', "example.com, turnstile, site-123, secret-456\n")
+    r2 = cfg_cap['http']['routers']['dashboard-api']
+    assert 'crowdsec-check-assets-example-com' in r2['middlewares']
+    assert 'crowdsec-check-example-com' not in r2['middlewares']
+    assert 'crowdsec-check-example-com' in cfg_cap['http']['routers']['router-dashboard-example-com']['middlewares']
+
+    # 3. CrowdSec disabled
+    cfg_off = _run('false')
+    r3 = cfg_off['http']['routers']['dashboard-api']
+    assert not any('crowdsec' in mw for mw in r3['middlewares'])

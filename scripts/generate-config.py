@@ -989,7 +989,29 @@ def generate_configs():
     # We copy the base middlewares that contain crowdsec, anubis, etc.
     base_middlewares = traefik_dynamic_conf['http']['routers'][base_router_name]['middlewares'].copy()
     sso_middlewares = ["dashboard-error@docker", "dashboard-auth@docker"]
-    
+
+    # --- Dashboard Admin API Router (/dm-api) ---
+    # Uses the AppSec-disabled CrowdSec middleware variant (still enforces IP bans
+    # and CAPTCHA) so large authenticated JSON payloads (hundreds of domains in
+    # domains.csv) do not trip Coraza's SecArgumentsLimit (1000 args).
+    # All /dm-api/* endpoints enforce Flask session auth (@login_required) + CSRF.
+    dm_api_mw = [
+        (
+            mw.replace('crowdsec-check', 'crowdsec-check-assets', 1)
+            if mw.startswith('crowdsec-check') and not mw.startswith('crowdsec-check-assets')
+            else mw
+        )
+        for mw in base_middlewares
+    ]
+    traefik_dynamic_conf['http']['routers']['dashboard-api'] = {
+        'rule': f"Host(`{dashboard_domain}`) && PathPrefix(`/dm-api`)",
+        'entryPoints': ["websecure"],
+        'service': "dashboard@docker",
+        'priority': 1000,
+        'tls': traefik_dynamic_conf['http']['routers'][base_router_name]['tls'],
+        'middlewares': dm_api_mw
+    }
+
     # --- Traefik API Router ---
     api_mw = base_middlewares.copy()
     # Insert redirects, strip and SSO middlewares right before global-compress (which is the last one)
