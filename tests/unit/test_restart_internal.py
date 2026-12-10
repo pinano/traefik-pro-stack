@@ -192,3 +192,232 @@ def test_makefile_rebuild_preserves_env_inode_and_builds_before_up(tmp_path):
     content = env_file.read_text(encoding="utf-8")
     assert "STACK_DASHBOARD_TAG=v2026.11.26-newsha" in content
     assert "STACK_WATCHDOG_TAG=v2026.11.26-newsha" in content
+
+
+def _setup_restart_workspace(
+    tmp_path: Path,
+    *,
+    crowdsec_enable: str = "true",
+    grafana_enabled: str = "true",
+    watchdog_enable: str = "false",
+    domains_csv: str = "app.example.com,,web-app,,,,\n",
+    captcha_csv: str | None = "example.com,turnstile,0x4AAAAA,0x4BBBBB\n",
+    whitelist_csv: str | None = "203.0.113.10,Office VPN\n",
+    ps_mode: str = "healthy",
+):
+    import shutil
+    import sys
+
+    scripts_dst = tmp_path / "scripts"
+    scripts_dst.mkdir()
+    for name in (
+        "generate-config.py",
+        "crowdsec-whitelist.py",
+        "compose-files.sh",
+        "ensure-networks.sh",
+        "restart-internal.sh",
+    ):
+        src = REPO_ROOT / "scripts" / name
+        dst = scripts_dst / name
+        shutil.copy2(src, dst)
+        if name.endswith(".sh"):
+            dst.chmod(0o755)
+
+    (tmp_path / "config" / "crowdsec" / "parsers").mkdir(parents=True)
+    (tmp_path / "config" / "anubis").mkdir(parents=True)
+    (tmp_path / "config" / "traefik" / "dynamic-config").mkdir(parents=True)
+
+    shutil.copy2(REPO_ROOT / "config" / "crowdsec" / "profiles-base.yaml", tmp_path / "config" / "crowdsec" / "profiles-base.yaml")
+    shutil.copy2(REPO_ROOT / "config" / "anubis" / "botPolicy.yaml", tmp_path / "config" / "anubis" / "botPolicy.yaml")
+    shutil.copy2(REPO_ROOT / "docker-compose-anubis-base.yaml", tmp_path / "docker-compose-anubis-base.yaml")
+    shutil.copy2(REPO_ROOT / "docker-compose-dashboard.yaml", tmp_path / "docker-compose-dashboard.yaml")
+
+    for cf in ("docker-compose-edge.yaml", "docker-compose-security.yaml", "docker-compose-anubis-assets.yaml"):
+        (tmp_path / cf).write_text("services: {}\n", encoding="utf-8")
+
+    (tmp_path / ".env").write_text(
+        f"DOMAIN=example.com\n"
+        f"PROJECT_NAME=stack\n"
+        f"TRAEFIK_ACME_ENV_TYPE=local\n"
+        f"TRAEFIK_CERT_RESOLVER=\n"
+        f"CROWDSEC_ENABLE={crowdsec_enable}\n"
+        f"CROWDSEC_LAPI_KEY=test-lapi-key\n"
+        f"REDIS_PASSWORD=test-redis-pw\n"
+        f"GRAFANA_ENABLED={grafana_enabled}\n"
+        f"WATCHDOG_ENABLE={watchdog_enable}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "domains.csv").write_text(domains_csv, encoding="utf-8")
+    if captcha_csv is not None:
+        p = tmp_path / "config" / "crowdsec" / "captcha_keys.csv"
+        p.write_text("# root_domain, provider, site_key, secret_key\n" + captcha_csv, encoding="utf-8")
+        p.chmod(0o644)
+    if whitelist_csv is not None:
+        (tmp_path / "config" / "crowdsec" / "whitelist.csv").write_text(
+            "# ip_or_cidr, comment\n" + whitelist_csv, encoding="utf-8"
+        )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    py_wrapper = bin_dir / "python3"
+    py_wrapper.write_text(f"#!/usr/bin/env bash\nexec \"{sys.executable}\" \"$@\"\n", encoding="utf-8")
+    py_wrapper.chmod(0o755)
+    log_file = tmp_path / "docker_calls.log"
+    fake_docker = bin_dir / "docker"
+    fake_docker.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo \"$*\" >> \"$DOCKER_CALLS_LOG\"\n"
+        "case \"$1\" in\n"
+        "  image)\n"
+        "    exit 0\n"
+        "    ;;\n"
+        "  ps)\n"
+        "    if [ \"${FAKE_PS_MODE}\" = \"healthy\" ] && [[ \"$*\" == *\"service=crowdsec\"* ]]; then\n"
+        "      echo \"cs-123\"\n"
+        "    elif [ \"${FAKE_PS_MODE}\" = \"cleanup\" ]; then\n"
+        "      for svc in crowdsec grafana watchdog anubis-base anubis-my-dom; do\n"
+        "        if [[ \"$*\" == *\"$svc\"* ]] || [[ \"$*\" == *\"name=anubis-\"* ]]; then\n"
+        "          echo \"stale-$svc\"\n"
+        "          break\n"
+        "        fi\n"
+        "      done\n"
+        "    fi\n"
+        "    exit 0\n"
+        "    ;;\n"
+        "  rm|exec|compose|network)\n"
+        "    exit 0\n"
+        "    ;;\n"
+        "esac\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_docker.chmod(0o755)
+
+    lock_dir = tmp_path / "lock"
+    lock_dir.mkdir()
+
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "DOCKER_CALLS_LOG": str(log_file),
+        "FAKE_PS_MODE": ps_mode,
+        "STACK_RESTART_LOCK_DIR": str(lock_dir),
+    }
+    return env, log_file, lock_dir
+
+
+def test_restart_internal_full_end_to_end_and_idempotent_reload(tmp_path):
+    env, log_file, _ = _setup_restart_workspace(
+        tmp_path,
+        domains_csv="app.example.com,,web-app,pow,,,\n",
+    )
+
+    # First run: generates all configs, fixes permissions, reloads CrowdSec via SIGHUP, calls compose up --no-build
+    res1 = subprocess.run(
+        ["/bin/bash", str(tmp_path / "scripts" / "restart-internal.sh")],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res1.returncode == 0, res1.stdout + "\n" + res1.stderr
+    assert "CONFIGURATION APPLIED SUCCESSFULLY" in res1.stdout
+
+    assert (tmp_path / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml").exists()
+    profiles_text = (tmp_path / "config" / "crowdsec" / "profiles.yaml").read_text(encoding="utf-8")
+    assert "name: captcha_remediation" in profiles_text
+    wl_yaml = (tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml").read_text(encoding="utf-8")
+    assert "203.0.113.10" in wl_yaml
+    assert (tmp_path / "docker-compose-anubis-generated.yaml").exists()
+    assert ((tmp_path / "config" / "crowdsec" / "captcha_keys.csv").stat().st_mode & 0o777) == 0o600
+    assert ((tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml").stat().st_mode & 0o777) == 0o644
+
+    calls1 = log_file.read_text(encoding="utf-8").splitlines()
+    assert any("exec cs-123 kill -HUP 1" in c for c in calls1)
+    assert any("compose " in c and "up -d --no-build --no-recreate --remove-orphans" in c for c in calls1)
+    assert any("--profile crowdsec" in c for c in calls1)
+    assert not any("compose " in c and " build" in c for c in calls1)
+
+    # Second run with unchanged files: idempotent, skips CrowdSec SIGHUP
+    log_file.unlink()
+    res2 = subprocess.run(
+        ["/bin/bash", str(tmp_path / "scripts" / "restart-internal.sh")],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res2.returncode == 0, res2.stderr
+    calls2 = log_file.read_text(encoding="utf-8").splitlines()
+    assert not any("kill -HUP 1" in c for c in calls2)
+
+
+def test_restart_internal_mutex_returns_75_on_concurrent_run(tmp_path):
+    import fcntl
+    import shutil
+
+    env, log_file, lock_dir = _setup_restart_workspace(tmp_path)
+
+    held_fd = None
+    try:
+        if shutil.which("flock"):
+            lock_file = lock_dir / "stack-restart.lock"
+            held_fd = open(lock_file, "a+")
+            fcntl.flock(held_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            (lock_dir / "stack-restart.lockdir").mkdir()
+
+        res = subprocess.run(
+            ["/bin/bash", str(tmp_path / "scripts" / "restart-internal.sh")],
+            cwd=str(tmp_path),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 75, res.stdout + "\n" + res.stderr
+        assert "already running" in res.stdout.lower()
+        assert not (tmp_path / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml").exists()
+        assert not log_file.exists()
+    finally:
+        if held_fd is not None:
+            fcntl.flock(held_fd.fileno(), fcntl.LOCK_UN)
+            held_fd.close()
+
+
+def test_restart_internal_cleans_disabled_services_only(tmp_path):
+    env, log_file, _ = _setup_restart_workspace(
+        tmp_path,
+        crowdsec_enable="false",
+        grafana_enabled="false",
+        watchdog_enable="false",
+        domains_csv="app.example.com,,web-app,,,,\n",
+        ps_mode="cleanup",
+    )
+
+    res = subprocess.run(
+        ["/bin/bash", str(tmp_path / "scripts" / "restart-internal.sh")],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    calls = log_file.read_text(encoding="utf-8").splitlines()
+    up_calls = [c for c in calls if "up -d --no-build --no-recreate --remove-orphans" in c]
+    assert len(up_calls) == 1
+    assert "--profile crowdsec" not in up_calls[0]
+    assert any("rm -f stale-crowdsec" in c for c in calls)
+    assert any("rm -f stale-grafana" in c for c in calls)
+    assert any("rm -f stale-watchdog" in c for c in calls)
+    assert any("rm -f stale-anubis-base" in c for c in calls)
+
+
+def test_restart_internal_socket_proxy_contract():
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose-dashboard.yaml").read_text(encoding="utf-8"))
+    env_list = compose["services"]["docker-socket-proxy-dashboard"]["environment"]
+    grants = dict(item.split("=", 1) for item in env_list)
+    for required_one in ("CONTAINERS", "POST", "DELETE", "EXEC", "IMAGES", "VOLUMES"):
+        assert str(grants.get(required_one)) == "1"
+    for forbidden_zero in ("BUILD", "SWARM", "SECRETS", "CONFIGS"):
+        assert str(grants.get(forbidden_zero, "0")) == "0"
