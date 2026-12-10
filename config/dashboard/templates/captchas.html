@@ -200,8 +200,8 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?v=1.1"></script>
-    <script src="{{ url_for('static', filename='scripts-captcha.js') }}?v=1.1"></script>
+    <script src="{{ url_for('static', filename='utils.js') }}?t={{ timestamp | default(0) }}"></script>
+    <script src="{{ url_for('static', filename='scripts-captcha.js') }}?t={{ timestamp | default(0) }}"></script>
     <script>
         const csrfToken = "{{ csrf_token() }}";
         const stackDomain = "{{ domain }}";

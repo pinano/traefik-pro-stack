@@ -31,6 +31,9 @@ fi
 if [ -f "config/traefik/acme.json" ]; then
     chmod 600 config/traefik/acme.json
 fi
+if [ -f "config/crowdsec/captcha_keys.csv" ]; then
+    chmod 600 config/crowdsec/captcha_keys.csv
+fi
 
 echo "Success: Stack configuration restored from $BACKUP_FILE."
 echo "Note: You should restart the stack for changes to take effect:"

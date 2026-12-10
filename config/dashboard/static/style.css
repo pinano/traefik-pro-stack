@@ -2958,16 +2958,9 @@ select.data-input:focus {
     align-items: center;
     justify-content: space-between;
     padding: 0.85rem 1.25rem;
-    cursor: pointer;
-    user-select: none;
     background-color: var(--header-bg);
     color: var(--text-color);
     font-weight: 600;
-    list-style: none;
-}
-
-.whitelist-readonly-summary::-webkit-details-marker {
-    display: none;
 }
 
 .whitelist-readonly-title {

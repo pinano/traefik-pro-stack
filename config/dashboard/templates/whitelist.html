@@ -100,18 +100,18 @@
                 </table>
             </div>
 
-            <details id="readonly-whitelist-section" class="whitelist-readonly-panel">
-                <summary class="whitelist-readonly-summary">
+            <section id="readonly-whitelist-section" class="whitelist-readonly-panel">
+                <div class="whitelist-readonly-summary">
                     <span class="whitelist-readonly-title">
                         <i data-lucide="lock" class="icon-inline"></i>
                         System &amp; .env Whitelist (Read-only)
                     </span>
                     <span id="readonly-count-badge" class="whitelist-badge whitelist-badge-count">0 entries</span>
-                </summary>
+                </div>
                 <div id="readonly-whitelist-list" class="whitelist-readonly-list">
                     <!-- Loaded dynamically -->
                 </div>
-            </details>
+            </section>
         </main>
         {% include 'footer.html' %}
     </div>
@@ -187,8 +187,8 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?v=1.1"></script>
-    <script src="{{ url_for('static', filename='scripts-whitelist.js') }}?v=1.0"></script>
+    <script src="{{ url_for('static', filename='utils.js') }}?t={{ timestamp | default(0) }}"></script>
+    <script src="{{ url_for('static', filename='scripts-whitelist.js') }}?t={{ timestamp | default(0) }}"></script>
     <script>
         const csrfToken = "{{ csrf_token() }}";
         const stackDomain = "{{ domain }}";
