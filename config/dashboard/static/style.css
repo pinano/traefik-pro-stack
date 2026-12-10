@@ -54,6 +54,7 @@
     --color-purple-500: #a855f7;
     --color-rose-600: #e11d48;
     --color-custom-blue: #6c78af;
+    --color-red-50: #fef2f2;
     --color-red-100: #fee2e2;
     --color-red-200: #fecaca;
     --color-red-300: #fca5a5;
@@ -61,9 +62,11 @@
     --color-red-700: #b91c1c;
     --color-red-800: #991b1b;
     --color-orange-500: #f97316;
+    --color-amber-50: #fffbeb;
     --color-amber-100: #fef3c7;
     --color-amber-400: #fbbf24;
     --color-amber-700: #b45309;
+    --color-amber-800: #92400e;
     --color-green-100: #d1fae5;
     --color-sky-100: #e0f2fe;
     --color-sky-700: #0369a1;
@@ -1885,6 +1888,48 @@ select.data-input:focus {
 
 .toast.alert-warning .toast-close {
     color: var(--color-amber-500);
+}
+
+[data-theme="dark"] .toast-header {
+    background-color: rgba(15, 23, 42, 0.55);
+    color: var(--color-slate-100);
+    border-bottom-color: var(--border-color);
+}
+
+[data-theme="dark"] .toast.alert-danger .toast-header {
+    background-color: rgba(239, 68, 68, 0.16);
+    color: var(--color-red-300);
+    border-bottom-color: rgba(239, 68, 68, 0.35);
+}
+
+[data-theme="dark"] .toast.alert-warning .toast-header {
+    background-color: rgba(245, 158, 11, 0.16);
+    color: var(--color-amber-400);
+    border-bottom-color: rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="dark"] .error-list li {
+    color: var(--color-red-300);
+}
+
+[data-theme="dark"] .toast.alert-warning .error-list li {
+    color: var(--color-amber-400);
+}
+
+[data-theme="dark"] .toast.alert-danger .toast-close {
+    color: var(--color-red-300);
+}
+
+[data-theme="dark"] .toast.alert-danger .toast-close:hover {
+    color: var(--color-red-100);
+}
+
+[data-theme="dark"] .toast.alert-warning .toast-close {
+    color: var(--color-amber-400);
+}
+
+[data-theme="dark"] .toast.alert-warning .toast-close:hover {
+    color: var(--color-amber-100);
 }
 
 @keyframes modalSlideUp {
