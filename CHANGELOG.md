@@ -1,3 +1,16 @@
+## v2026.12.10 (2026-12-10)
+
+- chores: bump Docker service image versions across compose files (6b21018)
+- test: improve CI workflow, backup excludes, and skip docker tests when CLI is missing (022de0d)
+- refactor: update certificates inspector icon to file-badge (65e1bb8)
+- test: add comprehensive unit test suite and CI workflow for scripts and dashboard (f921179)
+- refactor: improve dashboard script handling, health checks, and whitelist display (3ebbda5)
+- feat: add CrowdSec IP whitelist management UI and backend API (dc9a0e3)
+- feat: add dark theme styles for dashboard toast notifications and alerts (b2fead5)
+- feat: add dedicated dashboard API router with AppSec-disabled CrowdSec middleware (bbed377)
+- refactor: improve Makefile utilities and error handling for docker services (0d9ca7b)
+- feat: add crowdsec-whitelist utility and make command for managing trusted IPs (0c12505)
+
 ## v2026.12.09 (2026-12-09)
 
 - feat: add domain-specific CAPTCHA support for static assets middleware and update service images (c0c5ad9)
