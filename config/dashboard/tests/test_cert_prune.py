@@ -137,3 +137,16 @@ class TestApplyPrune:
 
         # No leftover temp files.
         assert not [p.name for p in tmp_path.glob('*.tmp')]
+
+
+def test_plan_does_not_mutate_input():
+    # plan_prune is called with freshly loaded acme.json data in several
+    # places; mutating the input would make dry-run previews and later
+    # reads of the same structure silently diverge.
+    acme = make_acme_json([
+        ('foo.com', ['foo.com'], make_cert_b64(not_after=FUTURE)),
+        ('old.org', ['old.org'], make_cert_b64(not_after=PAST)),
+    ])
+    snapshot = json.dumps(acme)
+    plan_prune(acme, {'foo.com'}, expiration_extractor=extract_ts, now_ts=NOW)
+    assert json.dumps(acme) == snapshot

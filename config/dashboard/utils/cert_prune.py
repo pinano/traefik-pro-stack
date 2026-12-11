@@ -157,8 +157,7 @@ def plan_prune(acme_data, valid_domains, expiration_extractor,
             kept.append(item['raw'])
             covered.update(doms)
 
-        resolver_data['Certificates'] = kept
-        new_acme_data[resolver_name] = resolver_data
+        new_acme_data[resolver_name] = dict(resolver_data, Certificates=kept)
 
     return new_acme_data, removals
 
