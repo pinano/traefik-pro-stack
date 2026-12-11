@@ -53,14 +53,14 @@
                 {% if certs_enabled %}
                 <a href="/certs" class="app-card card-certs">
                     <i data-lucide="file-badge" class="app-icon app-icon-certs"></i>
-                    <h2 class="app-title">Certificates Inspector</h2>
-                    <p class="app-desc">Inspect SSL/TLS certificates.</p>
+                    <h2 class="app-title">Certs Manager</h2>
+                    <p class="app-desc">Inspect and prune SSL/TLS certificates.</p>
                 </a>
                 {% else %}
                 <div class="app-card card-certs disabled"
                     title="Certificates are not managed in local environment (TRAEFIK_ACME_ENV_TYPE=local)">
                     <i data-lucide="file-badge" class="app-icon app-icon-disabled"></i>
-                    <h2 class="app-title app-title-disabled">Certificates Inspector</h2>
+                    <h2 class="app-title app-title-disabled">Certs Manager</h2>
                     <p class="app-desc">Certificates are not managed in local environment.</p>
                 </div>
                 {% endif %}

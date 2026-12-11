@@ -1,6 +1,6 @@
 """Unit tests for utils/csv_manager.py — the validation and CSV I/O layer
-shared by the four dashboard components (Domain Manager, Certificates
-Inspector, Captcha Keys, IP Whitelist).
+shared by the four dashboard components (Domain Manager, Certs Manager,
+Captcha Keys, IP Whitelist).
 
 The functions under test are pure (except the file I/O ones, which are
 exercised against tmp_path). No Docker environment is required.

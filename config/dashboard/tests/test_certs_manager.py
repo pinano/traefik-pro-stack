@@ -1,5 +1,5 @@
 """Unit tests for utils/certs_manager.py — the pure-Python X.509 date
-parser used by the Certificates Inspector.
+parser used by the Certs Manager.
 
 The parser must never spawn subprocesses in the dashboard container (there is
 no openssl CLI in the image), so these tests exercise only the pure-Python
@@ -83,7 +83,7 @@ class TestParseCertificateData:
         assert data['expiration_timestamp'] > 0  # date WAS parsed
 
     def test_unparseable_cert_signals_zero_timestamp(self):
-        # This is the contract the Inspector relies on to show the 'unknown'
+        # This is the contract the Certs Manager view relies on to show the 'unknown'
         # status instead of a false "expired": no parseable date means
         # expiration_timestamp == 0.
         garbage = base64.b64encode(b'not-a-certificate').decode('ascii')
