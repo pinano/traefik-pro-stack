@@ -3,6 +3,7 @@ import re
 import time
 import json
 import fcntl
+import threading
 import ipaddress
 import tempfile
 import subprocess
@@ -13,7 +14,7 @@ from flask import Blueprint, request, jsonify, Response
 from blueprints.auth import login_required
 from extensions import limiter
 from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WHITELIST_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE, ACME_FILE
-from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets, is_traefik_running
+from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets, is_traefik_running, restart_traefik_container
 from utils.csv_manager import (
     read_csv, write_csv, read_captcha_csv, write_captcha_csv,
     validate_captcha_data, get_root_domain, get_domain_data_error,
@@ -533,6 +534,30 @@ def api_whitelist():
         'client_ip_covered_readonly': is_ip_covered_by_entries(client_ip, readonly_list),
     })
 
+def _release_restart_lock(lock_fd):
+    try:
+        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    lock_fd.close()
+
+
+def _restart_traefik_and_release(lock_fd):
+    """Background task for the safe prune: restart Traefik so it loads the
+    pruned acme.json from disk, then release the restart lock. The Docker
+    daemon owns the stop+start cycle, so Traefik comes back up even if this
+    thread dies mid-request.
+    """
+    try:
+        time.sleep(0.5)  # let the prune response reach the browser first
+        if restart_traefik_container():
+            log.info("Safe prune: Traefik restarted and is loading the pruned store")
+        else:
+            log.error("Safe prune: Traefik restart failed — the running Traefik may resurrect the pruned certificates on its next store write")
+    finally:
+        _release_restart_lock(lock_fd)
+
+
 @api_bp.route('/dm-api/certs-prune', methods=['POST'])
 @login_required
 def api_certs_prune():
@@ -544,6 +569,7 @@ def api_certs_prune():
     """
     body = request.get_json(silent=True)
     dry_run = bool(body.get('dry_run', True)) if isinstance(body, dict) else True
+    safe = bool(body.get('safe', False)) if isinstance(body, dict) else False
 
     # NOTE: lazy imports — the legacy unit suite (tests/unit) loads this file
     # with a synthetic 'utils' package stub; heavy submodule imports must not
@@ -561,13 +587,29 @@ def api_certs_prune():
         log.error(f"Error loading acme.json for prune: {e}")
         return jsonify({'status': 'error', 'message': 'acme.json could not be parsed.'}), 500
 
+    parsed_cache = {}
+
+    def _parsed(cert_b64):
+        if cert_b64 not in parsed_cache:
+            parsed_cache[cert_b64] = parse_certificate_data(cert_b64)
+        return parsed_cache[cert_b64]
+
     def expiration_ts(cert_b64):
-        return parse_certificate_data(cert_b64).get('expiration_timestamp', 0)
+        return _parsed(cert_b64).get('expiration_timestamp', 0)
+
+    def domains_ts(cert_b64):
+        # Actual certificate contents (CN + SANs), matching what the CLI
+        # pruner uses — the acme.json metadata can be stale or wrong.
+        info = _parsed(cert_b64)
+        main = (info.get('cn') or '').lower()
+        sans = [s.lower() for s in info.get('sans', [])]
+        return sorted({main} | set(sans)) if main else sorted(set(sans))
 
     valid_domains = cert_scope_domains(
         read_csv(), DOMAIN, DASHBOARD_SUBDOMAIN, get_root_domain)
     new_acme_data, removals = plan_prune(
-        acme_data, valid_domains, expiration_extractor=expiration_ts)
+        acme_data, valid_domains, expiration_extractor=expiration_ts,
+        domain_extractor=domains_ts)
 
     traefik_running = is_traefik_running()
 
@@ -588,23 +630,31 @@ def api_certs_prune():
     try:
         backup_path = apply_prune(ACME_FILE, new_acme_data)
     except Exception as e:
+        _release_restart_lock(lock_fd)
         log.error(f"Failed to prune acme.json: {e}")
         return jsonify({'status': 'error', 'message': f'Failed to prune acme.json: {e}'}), 500
-    finally:
-        try:
-            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        lock_fd.close()
+
+    # Safe mode: hand the lock over to a background thread that restarts
+    # Traefik so it loads the pruned store. Traefik going down also cuts this
+    # response's route, so the browser polls the dashboard until it returns.
+    traefik_restarting = False
+    if safe and traefik_running:
+        threading.Thread(target=_restart_traefik_and_release, args=(lock_fd,), daemon=True).start()
+        traefik_restarting = True
+    else:
+        _release_restart_lock(lock_fd)
 
     message = 'Certificates pruned successfully.'
-    if traefik_running:
+    if traefik_restarting:
+        message = 'Certificates pruned. Traefik is restarting to load the pruned store — expect a few seconds of downtime for all routes.'
+    elif traefik_running:
         message += ' WARNING: Traefik is running and may overwrite these changes with its in-memory store. For a guaranteed purge, stop Traefik before pruning.'
     return jsonify({
         'status': 'success',
         'removals': removals,
         'backup_path': backup_path,
         'traefik_running': traefik_running,
+        'traefik_restarting': traefik_restarting,
         'message': message,
     })
 

@@ -440,35 +440,77 @@ def get_external_services():
     
     return sorted(set(services))
 
-def is_traefik_running():
-    """Best-effort check for a running Traefik container.
-
-    Connects to Docker the same way the ACME log reader does (TCP socket
-    proxy via DOCKER_HOST, unix socket as fallback). Used by the certificate
-    prune feature to warn about Traefik possibly re-persisting its in-memory
-    store over the pruned acme.json.
+def _docker_api_connection(timeout=None):
+    """Returns an HTTP connection to the Docker API, or None if no Docker
+    host is reachable: TCP socket proxy via DOCKER_HOST, unix socket as
+    fallback (the same path the ACME log reader uses).
     """
     docker_host = os.environ.get('DOCKER_HOST', '')
-    try:
-        if docker_host.startswith('tcp://'):
-            host_port = docker_host[6:]
-            host, port_str = host_port.rsplit(':', 1)
-            conn = http.client.HTTPConnection(host, int(port_str), timeout=3)
-        elif os.path.exists('/var/run/docker.sock'):
-            conn = UnixHTTPConnection('/var/run/docker.sock')
-        else:
-            return False
+    if docker_host.startswith('tcp://'):
+        host_port = docker_host[6:]
+        host, port_str = host_port.rsplit(':', 1)
+        if timeout is not None:
+            return http.client.HTTPConnection(host, int(port_str), timeout=timeout)
+        return http.client.HTTPConnection(host, int(port_str))
+    if os.path.exists('/var/run/docker.sock'):
+        return UnixHTTPConnection('/var/run/docker.sock')
+    return None
 
+
+def _traefik_container_info():
+    """Returns (container_id, is_running) for the Traefik container, or
+    (None, False) when Docker is unreachable or Traefik is not found.
+    """
+    conn = _docker_api_connection(timeout=3)
+    if conn is None:
+        return None, False
+    try:
         conn.request('GET', '/containers/json')
         res = conn.getresponse()
         if res.status != 200:
-            return False
+            return None, False
         containers = json.loads(res.read().decode('utf-8'))
         for c in containers:
             names = [n.lstrip('/') for n in c.get('Names', [])]
             image = c.get('Image', '').lower()
             if 'traefik' in image or any('traefik' in n for n in names):
-                return c.get('State', '') == 'running'
+                return (c.get('Id') or names[0]), c.get('State', '') == 'running'
     except Exception:
         pass
-    return False
+    return None, False
+
+
+def is_traefik_running():
+    """Best-effort check for a running Traefik container.
+
+    Used by the certificate prune feature to warn about Traefik possibly
+    re-persisting its in-memory store over the pruned acme.json.
+    """
+    return _traefik_container_info()[1]
+
+
+def restart_traefik_container(stop_timeout=5):
+    """Restart the Traefik container so it reloads acme.json from disk.
+
+    Called by the safe prune right after the pruned store is written: the
+    Docker daemon owns the stop+start cycle, so even if the caller dies
+    mid-request Traefik comes back up. Returns True on success.
+    """
+    container_id, _running = _traefik_container_info()
+    if not container_id:
+        log.warning("restart_traefik_container: no running Traefik container found")
+        return False
+    conn = _docker_api_connection(timeout=60)
+    if conn is None:
+        return False
+    try:
+        conn.request('POST', f'/containers/{container_id}/restart?t={stop_timeout}')
+        res = conn.getresponse()
+        res.read()
+        if res.status != 204:
+            log.error(f"restart_traefik_container: Docker API returned {res.status}")
+            return False
+        return True
+    except Exception as e:
+        log.error(f"restart_traefik_container failed: {e}")
+        return False

@@ -2,7 +2,7 @@
 frontends:
 
 - scripts/prune-certs.py (CLI: make certs-prune / certs-prune-force)
-- the Certificates Inspector API (POST /dm-api/certs-prune)
+- the Certs Manager API (POST /dm-api/certs-prune)
 
 The module is deliberately free of I/O assumptions: plan_prune() is pure and
 apply_prune() only touches the file it is handed. Callers provide the
@@ -19,10 +19,24 @@ from datetime import datetime
 SUPERSEDED_REASON = 'Superseded by newer certificate'
 
 
+def covers_any_valid_subdomain(cert_doms, valid_domains):
+    """True if any wildcard domain in cert_doms covers at least one valid
+    domain (e.g. '*.foo.com' covers 'anon.foo.com'). Wildcard certificates
+    never literally intersect the valid-domain set, so without this check
+    they would be classified as obsolete and deleted while still needed.
+    """
+    for d in cert_doms:
+        if d.startswith('*.'):
+            base = d[2:]
+            if any(v.endswith('.' + base) for v in valid_domains):
+                return True
+    return False
+
+
 def cert_scope_domains(csv_rows, domain, dash_subdomain, get_root_domain_fn):
     """Return the set of domains considered 'in use' for certificate
     decisions: enabled domains.csv rows (+ their anubis subdomains) plus the
-    dashboard's own FQDN. Both the Inspector view and the pruner must agree
+    dashboard's own FQDN. Both the Certs Manager view and the pruner must agree
     on this set, so it is computed in exactly one place.
     """
     domains = set()
@@ -51,7 +65,7 @@ def plan_prune(acme_data, valid_domains, expiration_extractor,
     describing every certificate that must go, in the order the removal
     should be reported (newest valid first within each resolver).
 
-    The three checks mirror the Inspector's classification:
+    The three checks mirror the Certs Manager view's classification:
       1. expired   — notAfter <= now
       2. obsolete  — no domain left in domains.csv
       3. superseded— every domain already covered by a newer certificate
@@ -114,8 +128,10 @@ def plan_prune(acme_data, valid_domains, expiration_extractor,
                 })
                 continue
 
-            # Check 2: Obsolete (no domain left in domains.csv)?
-            if not doms.intersection(valid):
+            # Check 2: Obsolete (no domain left in domains.csv)? Wildcard
+            # certificates stay alive while they still cover at least one
+            # valid subdomain.
+            if not doms.intersection(valid) and not covers_any_valid_subdomain(doms, valid):
                 unknown = sorted(doms - valid)
                 reason = f"Obsolete domains: {', '.join(unknown[:3])}" if unknown else "Obsolete (Not in domains.csv)"
                 removals.append({

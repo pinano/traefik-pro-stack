@@ -1,4 +1,4 @@
-"""API-level tests for the Certificates Inspector (GET /certs).
+"""API-level tests for the Certs Manager (GET /certs).
 
 Covers the three reporting bugs fixed in certs_view:
   1. The dashboard's own FQDN must be part of the expected domains, so a
@@ -151,3 +151,34 @@ def test_unparseable_cert_shown_as_unknown(dashboard_client, monkeypatch, tmp_pa
     assert 'icon-neutral' in body
     assert 'icon-danger' not in body
     assert FAKE_REASON not in body  # the cert exists, so nothing is missing
+
+
+def test_prune_button_disabled_when_nothing_to_prune(dashboard_client, monkeypatch, tmp_path):
+    # Usability: with a clean store the button is inert — clicking it could
+    # never do anything, so it must render disabled.
+    _setup(monkeypatch, tmp_path, certificates=[], csv_rows=[_csv_row('app.example.com')])
+
+    resp = dashboard_client.get('/certs')
+    body = resp.get_data(as_text=True)
+
+    assert 'id="prune-btn"' in body
+    assert 'disabled' in body.split('id="prune-btn"')[1].split('>')[0]
+
+
+def test_prune_button_enabled_with_count_when_prunable(dashboard_client, monkeypatch, tmp_path):
+    # One dead certificate (expired) among the live ones: the button must be
+    # enabled and surface how many certificates the prune would remove. The
+    # count comes from the same shared core the prune endpoint uses.
+    certificates = [
+        ('app.example.com', ['app.example.com'], make_cert_b64(not_after='340101000000Z')),
+        ('old.example.com', ['old.example.com'], make_cert_b64(not_after='200101000000Z')),
+    ]
+    _setup(monkeypatch, tmp_path, certificates=certificates,
+           csv_rows=[_csv_row('app.example.com'), _csv_row('old.example.com')])
+
+    resp = dashboard_client.get('/certs')
+    body = resp.get_data(as_text=True)
+
+    button = body.split('id="prune-btn"')[1].split('>')[0]
+    assert 'disabled' not in button
+    assert 'Prune unused (1)' in body

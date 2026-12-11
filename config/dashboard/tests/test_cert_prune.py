@@ -1,5 +1,5 @@
 """Unit tests for utils/cert_prune.py — the shared prune core used by both
-the CLI (scripts/prune-certs.py) and the Certificates Inspector API.
+the CLI (scripts/prune-certs.py) and the Certs Manager API.
 
 The core is pure: classification must be identical for both frontends, so
 these tests pin the exact removal reasons and ordering.
@@ -67,6 +67,18 @@ def test_plan_removes_superseded_after_newer():
 def test_plan_keeps_live_cert():
     acme = make_acme_json([('foo.com', ['foo.com', 'www.foo.com'], make_cert_b64(not_after=FUTURE))])
     new_data, removals = plan(acme)
+    assert removals == []
+    assert len(new_data['le']['Certificates']) == 1
+
+
+def test_plan_keeps_wildcard_covering_valid_subdomains():
+    # A wildcard never literally intersects the exact domains in domains.csv,
+    # but it actively serves every matching subdomain: it must NOT be
+    # classified as obsolete while at least one valid subdomain matches.
+    acme = make_acme_json([('*.foo.com', ['*.foo.com'], make_cert_b64(not_after=FUTURE))])
+    valid = {'anon.foo.com', 'dash.example.com'}
+    new_data, removals = plan_prune(
+        acme, valid, expiration_extractor=extract_ts, now_ts=NOW)
     assert removals == []
     assert len(new_data['le']['Certificates']) == 1
 
