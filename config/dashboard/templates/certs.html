@@ -101,6 +101,10 @@
                     <i data-lucide="search"></i>
                     <input type="text" id="search-input" placeholder="Search certificates...">
                 </div>
+                <button id="prune-btn" class="btn btn-danger">
+                    <i data-lucide="trash-2"></i>
+                    Prune unused
+                </button>
             </div>
 
             <div class="table-container">
@@ -254,12 +258,52 @@
             </div>
         </div>
     </div>
+
+    <div id="toast" class="toast"></div>
+
+    <div id="prune-modal" class="modal-overlay">
+        <div class="modal modal-help-width">
+            <div class="modal-header">
+                <h2>Prune Unused Certificates</h2>
+                <button id="close-prune-btn" class="toast-close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="help-section">
+                    <p class="help-intro-text">
+                        The following certificates are dead (expired, obsolete, or superseded) and will be
+                        removed from <code>acme.json</code>:
+                    </p>
+                    <ul id="prune-list" class="help-list help-list-reset"></ul>
+                    <div id="prune-traefik-warning" class="alert alert-warning" hidden>
+                        <div class="alert-flex">
+                            <i data-lucide="alert-triangle"></i>
+                            <div>
+                                <strong>Traefik is currently running.</strong> It does not watch
+                                <code>acme.json</code> and may overwrite these changes with its in-memory store
+                                on the next issuance or restart. For a guaranteed purge, stop Traefik before
+                                pruning.
+                            </div>
+                        </div>
+                    </div>
+                    <p class="help-intro-text">
+                        A timestamped backup of <code>acme.json</code> is created automatically before writing,
+                        and file permissions are restored to 600.
+                    </p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="cancel-prune-btn" class="btn btn-secondary">Cancel</button>
+                <button id="confirm-prune-btn" class="btn btn-danger">Confirm &amp; prune</button>
+            </div>
+        </div>
+    </div>
 {% endblock %}
 
 {% block scripts %}
     <script src="{{ url_for('static', filename='utils.js') }}?v={{ app_version }}"></script>
     <script src="{{ url_for('static', filename='scripts-certs.js') }}?v={{ app_version }}"></script>
     <script nonce="{{ g.csp_nonce }}">
+        const csrfToken = "{{ csrf_token() }}";
         lucide.createIcons();
     </script>
 {% endblock %}

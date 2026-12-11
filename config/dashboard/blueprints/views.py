@@ -4,12 +4,12 @@ import time
 import socket
 import http.client
 import logging
-from collections import defaultdict
 from flask import Blueprint, render_template, current_app, jsonify
 from extensions import limiter
 from blueprints.auth import login_required
 from config import DOMAIN, DASHBOARD_SUBDOMAIN, TRAEFIK_RATE_AVG, TRAEFIK_RATE_BURST, TRAEFIK_CONCURRENCY, ACME_FILE, BASE_DIR
 from utils.csv_manager import read_csv, read_csv_report, get_root_domain
+from utils.cert_prune import cert_scope_domains
 from utils.certs_manager import parse_certificate_data
 
 log = logging.getLogger(__name__)
@@ -93,25 +93,16 @@ def _covers_any_valid_subdomain(cert_doms, valid_domains):
 @views_bp.route('/certs')
 @login_required
 def certs_view():
-    expected_domains = set()
     csv_data = read_csv()
-    for row in csv_data:
-        if row.get('enabled', True):
-             d = row.get('domain', '').strip().lower()
-             if d:
-                 expected_domains.add(d)
-
-             anubis = row.get('anubis_subdomain', '').strip()
-             if anubis and d:
-                 root = get_root_domain(d)
-                 expected_domains.add(f"{anubis}.{root}".lower())
-
-    # Traefik issues the dashboard's own certificate like any other domain, so
-    # it belongs in the expected set: if its issuance fails (e.g. after a
-    # 'make clean' or a DASHBOARD_SUBDOMAIN change) it must be reported here.
-    if DOMAIN:
-        dash_fqdn = f"{DASHBOARD_SUBDOMAIN}.{DOMAIN}" if DASHBOARD_SUBDOMAIN else DOMAIN
-        expected_domains.add(dash_fqdn.strip().lower())
+    # One set drives every decision (missing report, obsolete check) and is
+    # shared with the pruner via utils/cert_prune.py: enabled domains.csv
+    # rows, their anubis subdomains, and the dashboard's own FQDN. Traefik
+    # issues the dashboard's certificate like any other domain, so a failed
+    # issuance for it (e.g. after 'make clean' or a DASHBOARD_SUBDOMAIN
+    # change) must be reported here too.
+    all_valid_domains = cert_scope_domains(
+        csv_data, DOMAIN, DASHBOARD_SUBDOMAIN, get_root_domain)
+    expected_domains = all_valid_domains
 
     acme_data = {}
     if os.path.exists(ACME_FILE) and os.path.getsize(ACME_FILE) > 0:
@@ -144,10 +135,10 @@ def certs_view():
                         elif cert_info['valid_days'] > 0:
                             status = 'warning'
                     else:
-                        # The notAfter date could not be parsed (and the
-                        # openssl CLI fallback cannot help: this container
-                        # ships no openssl binary). Report an explicit unknown
-                        # state instead of a false "expired".
+                        # The notAfter date could not be parsed (the openssl
+                        # CLI fallback may also fail on malformed payloads).
+                        # Report an explicit unknown state instead of a
+                        # false "expired".
                         status = 'unknown'
                     
                     certificates_details.append({
@@ -160,36 +151,6 @@ def certs_view():
                         'status': status,
                         'superseded': False
                     })
-
-    domains_by_root = defaultdict(list)
-    all_valid_domains = set()
-    
-    csv_raw_domains = []
-    for row in csv_data:
-        if row.get('enabled', True):
-            d = row.get('domain', '').strip().lower()
-            if d:
-                root = get_root_domain(d)
-                csv_raw_domains.append({'domain': d, 'root': root})
-                anubis = row.get('anubis_subdomain', '').strip()
-                if anubis:
-                    csv_raw_domains.append({'domain': f"{anubis}.{root}".lower(), 'root': root})
-                    
-    for entry in csv_raw_domains:
-        domains_by_root[entry['root']].append(entry['domain'])
-
-    for root_domain, subdomains in domains_by_root.items():
-        unique_subs = list(dict.fromkeys(subdomains))
-        all_valid_domains.update(unique_subs)
-
-    domain_env = os.environ.get('DOMAIN', '').lower()
-    dash_sub = os.environ.get('DASHBOARD_SUBDOMAIN', '').lower()
-    if domain_env:
-        if dash_sub:
-            dash_fqdn = f"{dash_sub}.{domain_env}"
-            all_valid_domains.add(dash_fqdn)
-        else:
-            all_valid_domains.add(domain_env)
 
     # Sort certificates by expiration date descending (newest/longest valid first)
     certificates_details.sort(key=lambda x: x.get('expiration_timestamp', 0), reverse=True)
