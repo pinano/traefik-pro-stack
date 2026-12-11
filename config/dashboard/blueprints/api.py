@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import json
 import fcntl
 import ipaddress
 import tempfile
@@ -11,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from flask import Blueprint, request, jsonify, Response
 from blueprints.auth import login_required
 from extensions import limiter
-from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WHITELIST_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE
-from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets
+from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WHITELIST_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE, ACME_FILE
+from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets, is_traefik_running
 from utils.csv_manager import (
     read_csv, write_csv, read_captcha_csv, write_captcha_csv,
     validate_captcha_data, get_root_domain, get_domain_data_error,
@@ -530,6 +531,81 @@ def api_whitelist():
         'warnings': warnings,
         'client_ip_covered': is_ip_covered_by_entries(client_ip, covered_list),
         'client_ip_covered_readonly': is_ip_covered_by_entries(client_ip, readonly_list),
+    })
+
+@api_bp.route('/dm-api/certs-prune', methods=['POST'])
+@login_required
+def api_certs_prune():
+    """Preview (dry_run) or remove dead certificates from acme.json.
+
+    Classification is shared with scripts/prune-certs.py via
+    utils/cert_prune.py, so the UI can only ever remove what the CLI
+    would remove: expired, obsolete, or superseded certificates.
+    """
+    body = request.get_json(silent=True)
+    dry_run = bool(body.get('dry_run', True)) if isinstance(body, dict) else True
+
+    # NOTE: lazy imports — the legacy unit suite (tests/unit) loads this file
+    # with a synthetic 'utils' package stub; heavy submodule imports must not
+    # run at module import time.
+    from utils.certs_manager import parse_certificate_data
+    from utils.cert_prune import plan_prune, apply_prune, cert_scope_domains
+
+    if not os.path.exists(ACME_FILE) or os.path.getsize(ACME_FILE) == 0:
+        return jsonify({'status': 'error', 'message': 'acme.json is missing or empty. Nothing to prune.'}), 400
+
+    try:
+        with open(ACME_FILE, 'r') as f:
+            acme_data = json.load(f)
+    except Exception as e:
+        log.error(f"Error loading acme.json for prune: {e}")
+        return jsonify({'status': 'error', 'message': 'acme.json could not be parsed.'}), 500
+
+    def expiration_ts(cert_b64):
+        return parse_certificate_data(cert_b64).get('expiration_timestamp', 0)
+
+    valid_domains = cert_scope_domains(
+        read_csv(), DOMAIN, DASHBOARD_SUBDOMAIN, get_root_domain)
+    new_acme_data, removals = plan_prune(
+        acme_data, valid_domains, expiration_extractor=expiration_ts)
+
+    traefik_running = is_traefik_running()
+
+    if dry_run:
+        return jsonify({
+            'status': 'preview',
+            'removals': removals,
+            'traefik_running': traefik_running,
+        })
+
+    if not removals:
+        return jsonify({'status': 'success', 'removals': [], 'message': 'acme.json is already clean. Nothing to prune.'})
+
+    lock_fd = _acquire_restart_lock(timeout_sec=5.0)
+    if lock_fd is None:
+        return jsonify({'status': 'error', 'message': 'Another configuration reload is already in progress. Please try again in a few seconds.'}), 409
+
+    try:
+        backup_path = apply_prune(ACME_FILE, new_acme_data)
+    except Exception as e:
+        log.error(f"Failed to prune acme.json: {e}")
+        return jsonify({'status': 'error', 'message': f'Failed to prune acme.json: {e}'}), 500
+    finally:
+        try:
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_fd.close()
+
+    message = 'Certificates pruned successfully.'
+    if traefik_running:
+        message += ' WARNING: Traefik is running and may overwrite these changes with its in-memory store. For a guaranteed purge, stop Traefik before pruning.'
+    return jsonify({
+        'status': 'success',
+        'removals': removals,
+        'backup_path': backup_path,
+        'traefik_running': traefik_running,
+        'message': message,
     })
 
 @api_bp.route('/dm-api/services', methods=['GET'])

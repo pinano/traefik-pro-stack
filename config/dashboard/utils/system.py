@@ -439,3 +439,36 @@ def get_external_services():
         log.error(f"Error getting services: {e}")
     
     return sorted(set(services))
+
+def is_traefik_running():
+    """Best-effort check for a running Traefik container.
+
+    Connects to Docker the same way the ACME log reader does (TCP socket
+    proxy via DOCKER_HOST, unix socket as fallback). Used by the certificate
+    prune feature to warn about Traefik possibly re-persisting its in-memory
+    store over the pruned acme.json.
+    """
+    docker_host = os.environ.get('DOCKER_HOST', '')
+    try:
+        if docker_host.startswith('tcp://'):
+            host_port = docker_host[6:]
+            host, port_str = host_port.rsplit(':', 1)
+            conn = http.client.HTTPConnection(host, int(port_str), timeout=3)
+        elif os.path.exists('/var/run/docker.sock'):
+            conn = UnixHTTPConnection('/var/run/docker.sock')
+        else:
+            return False
+
+        conn.request('GET', '/containers/json')
+        res = conn.getresponse()
+        if res.status != 200:
+            return False
+        containers = json.loads(res.read().decode('utf-8'))
+        for c in containers:
+            names = [n.lstrip('/') for n in c.get('Names', [])]
+            image = c.get('Image', '').lower()
+            if 'traefik' in image or any('traefik' in n for n in names):
+                return c.get('State', '') == 'running'
+    except Exception:
+        pass
+    return False

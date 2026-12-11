@@ -15,6 +15,11 @@ document.addEventListener('DOMContentLoaded', () => {
     initHelpModal();
 
     // ==========================================
+    // Prune Unused Certificates
+    // ==========================================
+    initPrune();
+
+    // ==========================================
     // Client-side Search & Sort
     // ==========================================
     const tableBody = document.getElementById('certs-body');
@@ -102,3 +107,88 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 });
+
+/**
+ * Prune Unused Certificates — preview dead certificates (expired, obsolete,
+ * superseded) and remove them from acme.json after explicit confirmation.
+ * Classification and removal live server-side (utils/cert_prune.py), shared
+ * with the prune-certs.py CLI, so this UI can never delete anything the
+ * CLI would not.
+ */
+function initPrune() {
+    const pruneBtn = document.getElementById('prune-btn');
+    const modal = document.getElementById('prune-modal');
+    if (!pruneBtn || !modal) return;
+
+    const listEl = document.getElementById('prune-list');
+    const warningEl = document.getElementById('prune-traefik-warning');
+    const confirmBtn = document.getElementById('confirm-prune-btn');
+    const closeBtn = document.getElementById('close-prune-btn');
+    const cancelBtn = document.getElementById('cancel-prune-btn');
+
+    const closeModal = () => modal.classList.remove('show');
+    closeBtn.addEventListener('click', closeModal);
+    cancelBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+    });
+
+    const requestPrune = (dryRun) => fetch('/dm-api/certs-prune', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+            'X-CSRFToken': (typeof csrfToken !== 'undefined') ? csrfToken : '',
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ dry_run: dryRun })
+    });
+
+    pruneBtn.addEventListener('click', async () => {
+        pruneBtn.disabled = true;
+        try {
+            const resp = await requestPrune(true);
+            const body = await resp.json();
+            if (!resp.ok) {
+                showToast(body.message || 'Prune preview failed.', 'danger', true);
+                return;
+            }
+            if (!body.removals || body.removals.length === 0) {
+                showToast('acme.json is already clean. No certificates to prune.', 'info');
+                return;
+            }
+            listEl.innerHTML = body.removals.map(r => `
+                <li class="help-item-flex-border">
+                    <div class="help-cmd-badge">${escapeHtml(r.main)}</div>
+                    <div class="help-cmd-desc">${escapeHtml(r.reason)}</div>
+                </li>`).join('');
+            warningEl.hidden = !body.traefik_running;
+            modal.classList.add('show');
+        } catch (err) {
+            showToast('Prune preview failed: ' + err, 'danger', true);
+        } finally {
+            pruneBtn.disabled = false;
+        }
+    });
+
+    confirmBtn.addEventListener('click', async () => {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Pruning...';
+        try {
+            const resp = await requestPrune(false);
+            const body = await resp.json();
+            if (!resp.ok) {
+                showToast(body.message || 'Prune failed.', 'danger', true);
+                return;
+            }
+            const details = body.backup_path ? [`📦 Backup: ${body.backup_path}`] : [];
+            closeModal();
+            showToast(body.message || 'Certificates pruned successfully.', 'info', true, details);
+            setTimeout(() => window.location.reload(), 2000);
+        } catch (err) {
+            showToast('Prune failed: ' + err, 'danger', true);
+        } finally {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = 'Confirm & prune';
+        }
+    });
+}

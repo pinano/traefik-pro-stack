@@ -49,6 +49,11 @@ import subprocess
 import argparse
 from datetime import datetime, timezone
 
+# Shared prune core (also used by the dashboard's Certificates Inspector) so
+# the CLI and the UI can never disagree on what counts as a dead certificate.
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', 'config', 'dashboard'))
+from utils.cert_prune import plan_prune, apply_prune  # noqa: E402
 
 
 def extract_domains_from_cert(cert_b64):
@@ -185,147 +190,77 @@ def is_traefik_running():
 def prune_certs(dry_run=True):
     action = "Dry-run pruning" if dry_run else "Pruning"
     print(f"🧹 {action} Certificates in {ACME_FILE}...")
-    
-    if is_traefik_running():
+
+    traefik_running = is_traefik_running()
+    if traefik_running:
         print("\n⚠️  WARNING: Traefik is currently RUNNING.")
         print("   Modifying acme.json while Traefik is active will NOT take effect because Traefik")
         print("   will overwrite acme.json with its in-memory cache upon shutdown/restart.")
         print("   👉 Required sequence: 1) 'make stop traefik'  2) 'make certs-prune-force'  3) 'make start traefik'\n")
-    
+
     if not os.path.exists(ACME_FILE) or os.path.getsize(ACME_FILE) == 0:
         print(f"⚠️  {ACME_FILE} is empty or missing. Nothing to prune.")
-        return
+        return True
 
     try:
         with open(ACME_FILE, 'r') as f:
             acme_data = json.load(f)
     except Exception as e:
         print(f"❌ Error parsing {ACME_FILE}: {e}")
-        return
+        return False
 
     expected_batch_sets, all_valid_domains = load_expected_batch_sets()
     if not expected_batch_sets:
         print("❌ No expected domains or batches found. Aborting.")
-        return
+        return False
 
     print(f"✅ Calculated {len(expected_batch_sets)} expected certificate configurations.")
-    
-    modified = False
-    new_acme_data = {}
-    now_ts = datetime.now().timestamp()
 
-    for resolver_name, resolver_data in acme_data.items():
-        if not isinstance(resolver_data, dict) or 'Certificates' not in resolver_data:
-            new_acme_data[resolver_name] = resolver_data
-            continue
+    # Classification is shared with the dashboard's Certificates Inspector:
+    # expired, obsolete, or superseded certificates get removed here.
+    new_acme_data, removals = plan_prune(
+        acme_data,
+        all_valid_domains,
+        expiration_extractor=extract_cert_expiration,
+        domain_extractor=extract_domains_from_cert,
+    )
 
-        certs = resolver_data.get('Certificates', [])
-        if not certs:
-            new_acme_data[resolver_name] = resolver_data
-            continue
+    for r in removals:
+        print(f"   🗑️  Removing: {r['main']} (Reason: {r['reason']})")
 
-        processed_certs = []
-        for cert in certs:
-            main = cert.get('domain', {}).get('main', '').lower()
-            sans = [s.lower() for s in cert.get('domain', {}).get('sans', [])]
-            cert_b64 = cert.get('certificate', '')
-            actual_domains = extract_domains_from_cert(cert_b64)
-            if actual_domains:
-                all_doms = set(actual_domains)
-                if main not in actual_domains:
-                    main = actual_domains[0]
-            else:
-                all_doms = set(([main] if main else []) + sans)
-
-            exp_ts = extract_cert_expiration(cert_b64)
-            processed_certs.append({
-                'raw': cert,
-                'main': main,
-                'domains': all_doms,
-                'exp_ts': exp_ts
-            })
-
-        # Sort certificates by expiration date descending (newest/longest valid first)
-        processed_certs.sort(key=lambda x: x['exp_ts'], reverse=True)
-
-        kept_certs = []
-        removed_count = 0
-        covered_domains = set()
-
-        for item in processed_certs:
-            cert = item['raw']
-            main = item['main']
-            doms = item['domains']
-            exp_ts = item['exp_ts']
-
-            # Check 1: Is certificate expired?
-            if exp_ts > 0 and exp_ts <= now_ts:
-                exp_date = datetime.fromtimestamp(exp_ts).strftime('%Y-%m-%d')
-                print(f"   🗑️  Removing: {main} (Reason: Expired on {exp_date})")
-                removed_count += 1
-                modified = True
-                continue
-
-            # Check 2: Are all domains in the cert invalid/removed from domains.csv?
-            valid_in_cert = doms.intersection(all_valid_domains)
-            if not valid_in_cert:
-                unknown = sorted(list(doms - all_valid_domains))
-                reason = f"Obsolete domains: {', '.join(unknown[:3])}" if unknown else "Obsolete (Not in domains.csv)"
-                print(f"   🗑️  Removing: {main} (Reason: {reason})")
-                removed_count += 1
-                modified = True
-                continue
-
-            # Check 3: Is this certificate superseded (all its domains already covered by a newer cert)?
-            if doms.issubset(covered_domains):
-                print(f"   🗑️  Removing: {main} (Reason: Superseded by newer certificate)")
-                removed_count += 1
-                modified = True
-                continue
-
-            # Keep active valid certificate
-            kept_certs.append(cert)
-            covered_domains.update(doms)
-
-        resolver_data['Certificates'] = kept_certs
-        new_acme_data[resolver_name] = resolver_data
-        
-        if removed_count > 0:
-            print("\n📊 PRUNE SUMMARY:")
-            print(f"   - Kept active certificates:   {len(kept_certs)}")
-            print(f"   - Removed dirty certificates: {removed_count}")
-
-    if not modified:
+    if not removals:
         print("\n✨ All certificates are 100% active. acme.json is already clean.")
-        sys.exit(0)
+        return True
+
+    kept_count = sum(
+        len(r['Certificates'])
+        for r in new_acme_data.values()
+        if isinstance(r, dict) and isinstance(r.get('Certificates'), list)
+    )
+    print("\n📊 PRUNE SUMMARY:")
+    print(f"   - Kept active certificates:   {kept_count}")
+    print(f"   - Removed dirty certificates: {len(removals)}")
 
     if dry_run:
         print("\n⚠️  DRY RUN: No changes were written to disk.")
         print("👉 Run 'make certs-prune-force' to apply changes.")
-        sys.exit(0)
+        return True
+
+    try:
+        backup_path = apply_prune(ACME_FILE, new_acme_data)
+        print(f"📦 Backup created: {backup_path}")
+        print("✅ Successfully updated acme.json")
+    except Exception as e:
+        print(f"❌ Error writing {ACME_FILE}: {e}")
+        return False
+
+    if is_traefik_running():
+        print("⚠️  REMINDER: Traefik is currently RUNNING. These changes will be overwritten when Traefik restarts!")
+        print("👉 You must STOP Traefik ('make stop traefik'), run 'make certs-prune-force', and then START Traefik ('make start traefik').")
     else:
-        # Backup before writing
-        backup_path = f"{ACME_FILE}.{datetime.now().strftime('%Y%m%d%H%M%S')}.bak"
-        try:
-            import shutil
-            shutil.copy2(ACME_FILE, backup_path)
-            print(f"📦 Backup created: {backup_path}")
-            
-            with open(ACME_FILE, 'w') as f:
-                json.dump(new_acme_data, f, indent=2)
-            
-            # Ensure permissions 600
-            os.chmod(ACME_FILE, 0o600)
-            print("✅ Successfully updated acme.json")
-            if is_traefik_running():
-                print("⚠️  REMINDER: Traefik is currently RUNNING. These changes will be overwritten when Traefik restarts!")
-                print("👉 You must STOP Traefik ('make stop traefik'), run 'make certs-prune-force', and then START Traefik ('make start traefik').")
-            else:
-                print("👉 Start Traefik to apply changes: 'make start traefik'")
-            sys.exit(0)
-        except Exception as e:
-            print(f"❌ Error writing {ACME_FILE}: {e}")
-            sys.exit(1)
+        print("👉 Start Traefik to apply changes: 'make start traefik'")
+    return True
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Prune Traefik acme.json of unused certificates.")
@@ -336,4 +271,5 @@ if __name__ == "__main__":
     # If they are not set, we might delete too much.
     # The Makefile loads .env, so if run via make it should be fine.
     
-    prune_certs(dry_run=not args.force)
+    ok = prune_certs(dry_run=not args.force)
+    sys.exit(0 if ok else 1)
