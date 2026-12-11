@@ -381,6 +381,31 @@ test: ## Run unit and integration tests
 	@$(PYTHON) -m pytest tests/integration/
 	@echo "🧩 Running dashboard tests..."
 	@$(PYTHON) -m pytest config/dashboard/tests -q
+	@if $(PYTHON) -c "import playwright" 2>/dev/null; then \
+		echo "🧭 Running E2E smoke tests..."; \
+		$(MAKE) test-e2e; \
+	else \
+		echo "⏭️  Skipping E2E smoke (playwright not installed — run 'make test-e2e-setup')"; \
+	fi
+
+##@help test-e2e-setup
+## Installs Playwright + Chromium for the E2E smoke test (one-time).
+.PHONY: test-e2e-setup
+test-e2e-setup: ## Install browser dependencies for the E2E smoke test
+	@$(PYTHON) -m pip install playwright -q
+	@$(PYTHON) -m playwright install chromium
+	@echo "✅ E2E ready: 'make test-e2e' (auto-run by 'make test' when the stack is up)"
+
+##@help test-e2e
+## Runs the browser smoke test against the local stack (skips if it is down).
+.PHONY: test-e2e
+test-e2e: ## Run the Playwright smoke test (login + Certs Manager preview)
+	@if $(PYTHON) -c "import playwright" 2>/dev/null; then \
+		$(PYTHON) -m pytest tests/e2e/ -v; \
+	else \
+		echo "🧭 Playwright not installed. Run 'make test-e2e-setup' first."; \
+		exit 1; \
+	fi
 
 ##@help audit
 ## Runs a read-only security & performance audit (checks file permissions,
