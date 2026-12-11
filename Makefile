@@ -374,11 +374,13 @@ services: ## List available services
 test: ## Run unit and integration tests
 	@if [ ! -d ".venv" ] && [ ! -d "venv" ]; then echo "❌ Error: Virtual environment not found. Please run 'make init' first."; exit 1; fi
 	@$(PYTHON) -m pip --version >/dev/null 2>&1 || ./scripts/bootstrap-pip.sh "$(PYTHON)"
-	@$(PYTHON) -c "import pytest" 2>/dev/null || (echo "📦 Installing testing dependencies..." && $(PYTHON) -m pip install -r scripts/requirements.txt -q)
+	@$(PYTHON) -c "import pytest, flask" 2>/dev/null || (echo "📦 Installing testing dependencies..." && $(PYTHON) -m pip install -r scripts/requirements.txt -q)
 	@echo "🧪 Running unit tests..."
 	@$(PYTHON) -m pytest tests/unit/
 	@echo "🌐 Running integration tests..."
 	@$(PYTHON) -m pytest tests/integration/
+	@echo "🧩 Running dashboard tests..."
+	@$(PYTHON) -m pytest config/dashboard/tests -q
 
 ##@help audit
 ## Runs a read-only security & performance audit (checks file permissions,

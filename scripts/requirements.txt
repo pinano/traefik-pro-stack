@@ -3,3 +3,5 @@ tldextract
 pytest
 requests
 bcrypt
+flask
+Flask-Limiter

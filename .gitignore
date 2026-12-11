@@ -72,3 +72,6 @@ __pycache__
 
 # TLDextract cache
 .tldextract-cache
+
+# Coverage artifacts
+.coverage
