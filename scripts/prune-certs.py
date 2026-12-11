@@ -89,14 +89,15 @@ def get_root_domain(domain):
         return f"{extracted.domain}.{extracted.suffix}"
     return domain
 
-def load_expected_batch_sets():
+def load_valid_domains():
     """
-    Identifies the exact sets of domains that should be covered by certificates.
-    Returns a set of frozensets.
+    Identifies every domain that must keep a live certificate: enabled
+    domains.csv rows (plus their anubis subdomains) and the dashboard's own
+    FQDN. Lowercased throughout, mirroring the dashboard's
+    utils/cert_prune.cert_scope_domains().
     """
-    expected_batch_sets = set()
-    csv_raw_domains = []
-    
+    csv_raw_domains = set()
+
     # 1. Load from domains.csv (Exactly as generate-config.py does)
     if os.path.exists(DOMAINS_FILE):
         try:
@@ -107,47 +108,28 @@ def load_expected_batch_sets():
                     if not row or len(row) < 1: continue
                     domain = row[0].strip().lower()
                     if not domain: continue
-                    
-                    root = get_root_domain(domain)
-                    csv_raw_domains.append({'domain': domain, 'root': root})
-                    
+
+                    csv_raw_domains.add(domain)
+
                     if len(row) > 3 and row[3].strip():
                         anubis_sub = row[3].strip().lower()
-                        csv_raw_domains.append({'domain': f"{anubis_sub}.{root}", 'root': root})
+                        root = get_root_domain(domain)
+                        csv_raw_domains.add(f"{anubis_sub}.{root}")
         except Exception as e:
             print(f"❌ Error reading {DOMAINS_FILE}: {e}")
-    
-    # Group by root and chunk into batches (Matching generate-config.py logic)
-    domains_by_root = defaultdict(list)
-    for entry in csv_raw_domains:
-        domains_by_root[entry['root']].append(entry['domain'])
 
-    batch_size = int(os.getenv('TRAEFIK_TLS_BATCH_SIZE', 30))
-    all_valid_domains = set()
-
-    for root_domain, subdomains in domains_by_root.items():
-        unique_subs = list(dict.fromkeys(subdomains))
-        all_valid_domains.update(unique_subs)
-        
-        for i in range(0, len(unique_subs), batch_size):
-            batch = unique_subs[i:i + batch_size]
-            expected_batch_sets.add(frozenset(batch))
-            
-    # 2. Add System Domains as single-domain batches
+    # 2. Add the dashboard's own FQDN
     domain_env = os.getenv('DOMAIN', '').lower()
     dash_sub = os.getenv('DASHBOARD_SUBDOMAIN', '').lower()
-    
+
     if domain_env:
         if dash_sub:
-            dash_fqdn = f"{dash_sub}.{domain_env}"
-            all_valid_domains.add(dash_fqdn)
-            expected_batch_sets.add(frozenset([dash_fqdn]))
+            csv_raw_domains.add(f"{dash_sub}.{domain_env}")
         else:
             # If no dashboard subdomain, the dashboard is on the bare domain
-            all_valid_domains.add(domain_env)
-            expected_batch_sets.add(frozenset([domain_env]))
-                
-    return expected_batch_sets, all_valid_domains
+            csv_raw_domains.add(domain_env)
+
+    return csv_raw_domains
 
 def extract_cert_expiration(cert_b64):
     if not cert_b64:
@@ -209,12 +191,12 @@ def prune_certs(dry_run=True):
         print(f"❌ Error parsing {ACME_FILE}: {e}")
         return False
 
-    expected_batch_sets, all_valid_domains = load_expected_batch_sets()
-    if not expected_batch_sets:
-        print("❌ No expected domains or batches found. Aborting.")
+    all_valid_domains = load_valid_domains()
+    if not all_valid_domains:
+        print("❌ No valid domains found (empty domains.csv and no DOMAIN set). Aborting.")
         return False
 
-    print(f"✅ Calculated {len(expected_batch_sets)} expected certificate configurations.")
+    print(f"✅ Loaded {len(all_valid_domains)} valid domains to protect.")
 
     # Classification is shared with the dashboard's Certificates Inspector:
     # expired, obsolete, or superseded certificates get removed here.

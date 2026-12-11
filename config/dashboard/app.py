@@ -1,4 +1,5 @@
 import os
+import hashlib
 import secrets
 import time
 import logging
@@ -11,6 +12,32 @@ from blueprints.api import api_bp
 from config import BASE_DIR, APP_VERSION
 
 log = logging.getLogger(__name__)
+
+
+def _compute_static_version():
+    """Per-build cache key for static assets (?v= in every template).
+
+    APP_VERSION is a date and can be identical across consecutive image
+    builds; combined with 'immutable' one-year caching, a browser that
+    visited the previous build would keep running stale JavaScript against
+    the new HTML (observed as ReferenceErrors right after a deploy). Hashing
+    the baked-in static files yields a key that changes exactly when their
+    content changes, and costs one stat walk at boot.
+    """
+    static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
+    digest = hashlib.sha256()
+    digest.update(APP_VERSION.encode())
+    for root, _, files in sorted(os.walk(static_dir)):
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            st = os.stat(path)
+            digest.update(os.path.relpath(path, static_dir).encode())
+            digest.update(str(st.st_mtime_ns).encode())
+            digest.update(str(st.st_size).encode())
+    return digest.hexdigest()[:16]
+
+
+STATIC_VERSION = _compute_static_version()
 
 app = Flask(__name__)
 
@@ -44,7 +71,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 def inject_version():
     app_path = os.getenv('DASHBOARD_APP_PATH_HOST', '/app')
     maintenance_active = os.path.exists(os.path.join(app_path, 'config', '.maintenance_mode'))
-    return dict(app_version=APP_VERSION, maintenance_active=maintenance_active, timestamp=int(time.time()))
+    return dict(app_version=APP_VERSION, static_version=STATIC_VERSION, maintenance_active=maintenance_active, timestamp=int(time.time()))
 
 @app.before_request
 def generate_csp_nonce():

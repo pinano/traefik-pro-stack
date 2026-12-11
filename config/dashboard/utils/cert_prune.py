@@ -115,8 +115,8 @@ def plan_prune(acme_data, valid_domains, expiration_extractor,
                 continue
 
             # Check 2: Obsolete (no domain left in domains.csv)?
-            if not doms.intersection(valid_domains):
-                unknown = sorted(doms - valid_domains)
+            if not doms.intersection(valid):
+                unknown = sorted(doms - valid)
                 reason = f"Obsolete domains: {', '.join(unknown[:3])}" if unknown else "Obsolete (Not in domains.csv)"
                 removals.append({
                     'resolver': resolver_name,
