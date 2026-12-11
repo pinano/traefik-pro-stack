@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ domain }} - Certificates Inspector{% endblock %}
+{% block title %}{{ domain }} - Certs Manager{% endblock %}
 
 {% block head_extra %}
     <script src="{{ url_for('static', filename='theme.js') }}?v={{ static_version }}"></script>
@@ -101,9 +101,9 @@
                     <i data-lucide="search"></i>
                     <input type="text" id="search-input" placeholder="Search certificates...">
                 </div>
-                <button id="prune-btn" class="btn btn-danger">
+                <button id="prune-btn" class="btn btn-danger" {% if not prune_count %}disabled title="No dead certificates to prune"{% endif %}>
                     <i data-lucide="trash-2"></i>
-                    Prune unused
+                    Prune unused{% if prune_count %} ({{ prune_count }}){% endif %}
                 </button>
             </div>
 
@@ -279,9 +279,10 @@
                             <i data-lucide="alert-triangle"></i>
                             <div>
                                 <strong>Traefik is currently running.</strong> It does not watch
-                                <code>acme.json</code> and may overwrite these changes with its in-memory store
-                                on the next issuance or restart. For a guaranteed purge, stop Traefik before
-                                pruning.
+                                <code>acme.json</code> and would overwrite these changes with its in-memory
+                                store on the next issuance. Confirming will prune and then
+                                <strong>automatically restart Traefik</strong> so it loads the pruned store —
+                                expect a few seconds of downtime for all routes.
                             </div>
                         </div>
                     </div>

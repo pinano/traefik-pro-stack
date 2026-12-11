@@ -9,7 +9,7 @@ from extensions import limiter
 from blueprints.auth import login_required
 from config import DOMAIN, DASHBOARD_SUBDOMAIN, TRAEFIK_RATE_AVG, TRAEFIK_RATE_BURST, TRAEFIK_CONCURRENCY, ACME_FILE, BASE_DIR
 from utils.csv_manager import read_csv, read_csv_report, get_root_domain
-from utils.cert_prune import cert_scope_domains
+from utils.cert_prune import cert_scope_domains, covers_any_valid_subdomain, plan_prune
 from utils.certs_manager import parse_certificate_data
 
 log = logging.getLogger(__name__)
@@ -75,21 +75,6 @@ def index():
                            rate_burst=TRAEFIK_RATE_BURST,
                            concurrency=TRAEFIK_CONCURRENCY)
 
-def _covers_any_valid_subdomain(cert_doms, valid_domains):
-    """True if any '*.x' wildcard in cert_doms covers a valid subdomain.
-
-    domains.csv only holds exact domains, so a wildcard certificate never
-    intersects all_valid_domains directly even while Traefik is actively
-    serving it for every matching subdomain.
-    """
-    for d in cert_doms:
-        if d.startswith('*.'):
-            base = d[2:]
-            if any(v.endswith('.' + base) for v in valid_domains):
-                return True
-    return False
-
-
 @views_bp.route('/certs')
 @login_required
 def certs_view():
@@ -116,15 +101,21 @@ def certs_view():
     # superseded) count as covering a domain: an expired cert for foo.com must
     # NOT suppress foo.com from the missing-domains report below.
     certificates_details = []
+    exp_by_cert = {}
+    doms_by_cert = {}
 
     for resolver_name, resolver_data in acme_data.items():
         if isinstance(resolver_data, dict) and isinstance(resolver_data.get('Certificates'), list):
             for cert in resolver_data['Certificates']:
                 if 'domain' in cert and cert.get('certificate'):
                     cert_info = parse_certificate_data(cert['certificate'], cert.get('domain'))
-                    
+                    exp_by_cert[cert['certificate']] = cert_info.get('expiration_timestamp', 0)
+
                     real_main = cert_info['cn'].lower() if cert_info['cn'] else "unknown"
                     real_sans = [s.lower() for s in cert_info['sans']]
+                    doms_by_cert[cert['certificate']] = (
+                        sorted({real_main} | set(real_sans))
+                        if real_main != 'unknown' else real_sans)
                     
                     ui_sans = sorted(list(set([real_main] + real_sans))) if real_main != 'unknown' else sorted(real_sans)
 
@@ -172,7 +163,7 @@ def certs_view():
         # Wildcard certs stay alive while they still cover at least one
         # valid subdomain.
         valid_in_cert = cert_doms.intersection(all_valid_domains)
-        if not valid_in_cert and not _covers_any_valid_subdomain(cert_doms, all_valid_domains):
+        if not valid_in_cert and not covers_any_valid_subdomain(cert_doms, all_valid_domains):
             cert['superseded'] = True
             cert['status'] = 'superseded'
             continue
@@ -186,6 +177,16 @@ def certs_view():
         # Active valid certificate
         cert['superseded'] = False
         covered_active_domains.update(cert_doms)
+
+    # Prune-button state: classify with the same shared core the prune
+    # endpoint uses, feeding it the data already parsed above so no
+    # certificate gets parsed twice. The button is enabled exactly when the
+    # pruner would remove something.
+    _, prunable = plan_prune(
+        acme_data, all_valid_domains,
+        expiration_extractor=exp_by_cert.get,
+        domain_extractor=doms_by_cert.get)
+    prune_count = len(prunable)
 
     final_certificates = certificates_details
     final_certificates.sort(key=lambda x: (x['root'], x['main']))
@@ -263,14 +264,15 @@ def certs_view():
                 'remediation': 'Deploy changes to request SSL certificate.'
             })
 
-    return render_template('certs.html', 
+    return render_template('certs.html',
                            domain=DOMAIN,
                            certificates=final_certificates,
                            total_certs=total_certs,
                            total_unique_domains=total_unique_domains,
                            missing_count=missing_count,
                            missing_domains=sorted(list(missing_domains)),
-                           missing_domains_details=missing_domains_details)
+                           missing_domains_details=missing_domains_details,
+                           prune_count=prune_count)
 
 @views_bp.route('/captchas')
 @login_required

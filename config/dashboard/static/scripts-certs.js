@@ -1,5 +1,5 @@
 /**
- * Certificates Inspector — Client-side Search, Sort, Sticky Header & Help Modal
+ * Certs Manager — Client-side Search, Sort, Sticky Header & Help Modal
  * Extracted from certs.html inline script for maintainability.
  */
 
@@ -125,6 +125,7 @@ function initPrune() {
     const confirmBtn = document.getElementById('confirm-prune-btn');
     const closeBtn = document.getElementById('close-prune-btn');
     const cancelBtn = document.getElementById('cancel-prune-btn');
+    let lastPreviewTraefikRunning = false;
 
     const closeModal = () => modal.classList.remove('show');
     closeBtn.addEventListener('click', closeModal);
@@ -133,20 +134,32 @@ function initPrune() {
         if (e.target === modal) closeModal();
     });
 
-    const requestPrune = (dryRun) => fetch('/dm-api/certs-prune', {
+    const requestPrune = (payload) => fetch('/dm-api/certs-prune', {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
             'X-CSRFToken': (typeof csrfToken !== 'undefined') ? csrfToken : '',
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ dry_run: dryRun })
+        body: JSON.stringify(payload)
+    });
+
+    const waitUntilBack = (maxAttempts = 30) => new Promise((resolve) => {
+        let attempt = 0;
+        const poll = setInterval(() => {
+            attempt += 1;
+            // Any HTTP response means Traefik is routing to the dashboard again.
+            fetch('/dm-api/services', { credentials: 'same-origin' })
+                .then(() => { clearInterval(poll); resolve(true); })
+                .catch(() => {});
+            if (attempt >= maxAttempts) { clearInterval(poll); resolve(false); }
+        }, 1200);
     });
 
     pruneBtn.addEventListener('click', async () => {
         pruneBtn.disabled = true;
         try {
-            const resp = await requestPrune(true);
+            const resp = await requestPrune({ dry_run: true });
             const body = await resp.json();
             if (!resp.ok) {
                 showToast(body.message || 'Prune preview failed.', 'danger', true);
@@ -156,6 +169,7 @@ function initPrune() {
                 showToast('acme.json is already clean. No certificates to prune.', 'info');
                 return;
             }
+            lastPreviewTraefikRunning = !!body.traefik_running;
             listEl.innerHTML = body.removals.map(r => `
                 <li class="help-item-flex-border">
                     <div class="help-cmd-badge">${escapeHtml(r.main)}</div>
@@ -174,7 +188,10 @@ function initPrune() {
         confirmBtn.disabled = true;
         confirmBtn.textContent = 'Pruning...';
         try {
-            const resp = await requestPrune(false);
+            const resp = await requestPrune({
+                dry_run: false,
+                safe: lastPreviewTraefikRunning
+            });
             const body = await resp.json();
             if (!resp.ok) {
                 showToast(body.message || 'Prune failed.', 'danger', true);
@@ -182,6 +199,16 @@ function initPrune() {
             }
             const details = body.backup_path ? [`📦 Backup: ${body.backup_path}`] : [];
             closeModal();
+            if (body.traefik_restarting) {
+                showToast('Pruned. Restarting Traefik — a few seconds of downtime for all routes…', 'info', true, details);
+                const back = await waitUntilBack();
+                if (back) {
+                    window.location.reload();
+                } else {
+                    showToast('Traefik is taking longer than expected. Please reload this page manually.', 'danger', true);
+                }
+                return;
+            }
             showToast(body.message || 'Certificates pruned successfully.', 'info', true, details);
             setTimeout(() => window.location.reload(), 2000);
         } catch (err) {
