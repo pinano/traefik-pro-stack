@@ -1,3 +1,16 @@
+## v2026.12.11 (2026-12-11)
+
+- refactor: plan_prune must not mutate its input acme_data (19f94d0)
+- ci: dashboard coverage gate and Playwright E2E smoke test (18d955f)
+- fix: report the leaf certificate expiration, not the issuer's (2879bff)
+- chore: rename Certificates Inspector to Certs Manager (7a3db52)
+- feat: safe prune with automatic Traefik restart and disabled button (ce56891)
+- fix: per-build static cache key and prune review fixes (30a326b)
+- feat: add certificate pruning to the Certificates Inspector (d547968)
+- test: add 186-test dashboard suite wired into make test (cb9f843)
+- feat: harden dashboard components and modernize UI (de8b906)
+- chore: bump Docker service image versions across compose files (8008721)
+
 ## v2026.12.10 (2026-12-10)
 
 - chores: bump Docker service image versions across compose files (6b21018)
