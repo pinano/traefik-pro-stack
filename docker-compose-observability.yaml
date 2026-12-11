@@ -155,7 +155,7 @@ services:
   #  PROMETHEUS (Metrics storage)
   # ===========================
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     # Run as the operator uid/gid (auto-synced into .env by 01-env-sync.sh):
     # the official image runs as nobody (65534) and cannot read the
     # 600-permission generated auth files (audit M7 follow-up).
