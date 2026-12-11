@@ -9,7 +9,7 @@ paths against crafted DER fixtures.
 import base64
 import datetime
 
-from cert_fixtures import make_der, make_cert_b64
+from cert_fixtures import make_chain_b64, make_der, make_cert_b64
 
 from utils import certs_manager
 
@@ -96,3 +96,37 @@ class TestParseCertificateData:
         assert data['expiration_timestamp'] == 0
         assert data['cn'] == ''
         assert data['sans'] == []
+
+
+class TestChainParsingLeafOnly:
+    """acme.json stores the full chain (leaf + intermediate + root).
+
+    Every reported field — expiration, CN, SANs — must come from the LEAF.
+    The old max()-over-the-whole-blob date scanner reported the root's
+    expiration (2032) or the intermediate's (2028) instead of the leaf's
+    90-day one, which is exactly what production showed.
+    """
+
+    def test_expiration_comes_from_leaf_not_issuer(self):
+        cert_b64 = make_chain_b64(
+            not_after='340101000000Z',        # leaf: 2034
+            intermediate_after='300101000000Z',  # issuer: 2030
+            root_after='400101000000Z')       # root: 2040 (old bug picked this)
+        parsed = certs_manager.parse_certificate_data(cert_b64)
+        expected = datetime.datetime(2034, 1, 1, 0, 0, 0,
+                                     tzinfo=datetime.timezone.utc).timestamp()
+        assert abs(parsed['expiration_timestamp'] - expected) < 1
+
+    def test_der_extraction_covers_first_block_only(self):
+        der = certs_manager.extract_der_bytes(make_chain_b64())
+        assert der is not None
+        # The extracted DER must be exactly the leaf's, not the concatenation
+        # of all three blocks (leaf DER = 34 bytes with our fixtures).
+        assert len(der) == len(make_der())
+
+    def test_days_left_from_chain_is_leaf_based(self):
+        from utils.system import extract_days_left_fast
+        cert_b64 = make_chain_b64(
+            not_after='340101000000Z', root_after='400101000000Z')
+        days = extract_days_left_fast(cert_b64)
+        assert days is not None and days > 1000

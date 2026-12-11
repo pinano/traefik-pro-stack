@@ -43,30 +43,20 @@ def get_domain_ssl_info(domain, ssl_map):
 
 def extract_days_left_fast(cert_b64):
     """
-    Extracts certificate expiration days left directly from base64 DER data in pure Python (0.002ms, zero subprocesses).
+    Days left until the certificate's OWN (leaf) expiration, in pure Python
+    (0.002ms, zero subprocesses). Delegates to the shared chain-aware DER
+    parser: scanning the raw acme.json payload directly would either find no
+    dates at all (it is base64 of PEM, not DER) or, worse, the issuer's
+    expiration once the full chain is decoded.
     """
     if not cert_b64:
         return None
     try:
-        der = base64.b64decode(cert_b64)
-        import re
-        matches = re.findall(b'\x17\x0d([0-9]{12}Z)', der)
-        if len(matches) >= 2:
-            date_str = matches[1].decode('ascii')
-            dt = datetime.datetime.strptime(date_str, '%y%m%d%H%M%SZ').replace(tzinfo=datetime.timezone.utc)
+        from utils.certs_manager import extract_der_bytes, parse_expiration_date
+        dt = parse_expiration_date(extract_der_bytes(cert_b64))
+        if dt:
             now = datetime.datetime.now(datetime.timezone.utc)
             return (dt - now).days
-    except Exception:
-        pass
-    try:
-        pem = base64.b64decode(cert_b64).decode('utf-8')
-        cmd = ['openssl', 'x509', '-noout', '-enddate']
-        proc = subprocess.run(cmd, input=pem, capture_output=True, text=True, timeout=1)
-        if proc.returncode == 0 and 'notAfter=' in proc.stdout:
-            date_str = proc.stdout.strip().split('=', 1)[1]
-            exp_ts = int(ssl.cert_time_to_seconds(date_str))
-            now_ts = int(time.time())
-            return (exp_ts - now_ts) // 86400
     except Exception:
         pass
     return None

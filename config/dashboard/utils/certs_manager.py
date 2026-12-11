@@ -6,6 +6,11 @@ import re
 def extract_der_bytes(cert_b64):
     """
     Extracts binary DER bytes from base64-encoded PEM or raw certificate data.
+
+    Only the FIRST PEM block (the leaf) is decoded: acme.json stores the full
+    chain (leaf + intermediate + root), and the leaf is where the CN, SANs and
+    expiration live. Feeding the whole chain to the date scanner would return
+    the issuer's expiration (years away) instead of the certificate's own.
     """
     if not cert_b64:
         return None
@@ -15,16 +20,17 @@ def extract_der_bytes(cert_b64):
         else:
             cert_str = str(cert_b64)
 
-        if '-----BEGIN' in cert_str:
-            lines = [line.strip() for line in cert_str.splitlines() if line.strip() and not line.startswith('-----')]
-            return base64.b64decode(''.join(lines))
+        if '-----BEGIN' not in cert_str:
+            raw = base64.b64decode(cert_str)
+            if b'-----BEGIN' in raw:
+                cert_str = raw.decode('utf-8', errors='ignore')
+            else:
+                return raw
 
-        raw = base64.b64decode(cert_str)
-        if b'-----BEGIN' in raw:
-            pem_text = raw.decode('utf-8', errors='ignore')
-            lines = [line.strip() for line in pem_text.splitlines() if line.strip() and not line.startswith('-----')]
-            return base64.b64decode(''.join(lines))
-        return raw
+        first_block = cert_str.split('-----END CERTIFICATE-----', 1)[0]
+        lines = [line.strip() for line in first_block.splitlines()
+                 if line.strip() and '-----' not in line]
+        return base64.b64decode(''.join(lines))
     except Exception:
         return None
 

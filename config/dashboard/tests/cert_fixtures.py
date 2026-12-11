@@ -21,13 +21,31 @@ def make_der(not_before='200101000000Z', not_after='340101000000Z'):
     )
 
 
-def make_cert_b64(not_before='200101000000Z', not_after='340101000000Z'):
-    """base64(PEM(base64(DER))) — the shape acme.json uses for 'certificate'."""
-    der = make_der(not_before, not_after)
+def _pem(der):
+    """Wraps DER bytes in PEM text with 64-char base64 lines."""
     inner_b64 = base64.b64encode(der).decode('ascii')
     lines = '\n'.join(inner_b64[i:i + 64] for i in range(0, len(inner_b64), 64))
-    pem = f'-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n'
-    return base64.b64encode(pem.encode('ascii')).decode('ascii')
+    return f'-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n'
+
+
+def make_cert_b64(not_before='200101000000Z', not_after='340101000000Z'):
+    """base64(PEM(base64(DER))) — the shape acme.json uses for 'certificate'."""
+    return base64.b64encode(_pem(make_der(not_before, not_after)).encode('ascii')).decode('ascii')
+
+
+def make_chain_b64(not_after='340101000000Z',
+                   intermediate_after='300101000000Z',
+                   root_after='400101000000Z'):
+    """base64(PEM) of a 3-block chain: leaf + intermediate + root.
+
+    Mirrors what acme.json really stores (a full chain, not a lone cert).
+    Regression guard: the parser must report the LEAF's expiration — the old
+    max()-over-the-whole-blob behavior reported the root's instead.
+    """
+    chain = (_pem(make_der('200101000000Z', not_after)) +
+             _pem(make_der('200101000000Z', intermediate_after)) +
+             _pem(make_der('200101000000Z', root_after)))
+    return base64.b64encode(chain.encode('ascii')).decode('ascii')
 
 
 def make_acme_json(certificates):
