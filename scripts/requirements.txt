@@ -5,3 +5,4 @@ requests
 bcrypt
 flask
 Flask-Limiter
+pytest-cov
