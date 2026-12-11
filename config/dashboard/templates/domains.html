@@ -2,12 +2,8 @@
 
 {% block title %}{{ domain }} - Domain Manager{% endblock %}
 
-{% block css_cache %}?t={{ timestamp | default(0) }}{% endblock %}
-
 {% block head_extra %}
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="{{ url_for('static', filename='theme.js') }}?t={{ timestamp | default(0) }}"></script>
+    <script src="{{ url_for('static', filename='theme.js') }}?v={{ app_version }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -19,6 +15,23 @@
         <i id="deploy-notification-icon" data-lucide="zap" class="icon-inline"></i>
         <span id="deploy-notification-text">Changes saved. Ready to deploy.</span>
     </div>
+
+    {% if skipped_rows %}
+    <div class="container">
+        <div class="alert alert-warning">
+            <div class="alert-flex">
+                <i data-lucide="alert-triangle"></i>
+                <div>
+                    <strong>{{ skipped_rows|length }} invalid row(s) in domains.csv were skipped.</strong>
+                    They are not managed here and will be removed on the next save. Fix or delete them directly in the file:
+                    <ul>
+                        {% for skipped in skipped_rows %}<li><code>{{ skipped.domain }}</code> — {{ skipped.error }}</li>{% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
     <div class="container">
         <header>
@@ -323,9 +336,9 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?v=1.1"></script>
-    <script src="{{ url_for('static', filename='scripts-domain-manager.js') }}?v=1.1"></script>
-    <script>
+    <script src="{{ url_for('static', filename='utils.js') }}?v={{ app_version }}"></script>
+    <script src="{{ url_for('static', filename='scripts-domain-manager.js') }}?v={{ app_version }}"></script>
+    <script nonce="{{ g.csp_nonce }}">
         const csrfToken = "{{ csrf_token() }}";
         const stackDomain = "{{ domain }}";
         const defaultRateAvg = "{{ rate_avg }}";

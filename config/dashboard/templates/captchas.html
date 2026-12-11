@@ -3,8 +3,7 @@
 {% block title %}{{ domain }} - CAPTCHA Keys{% endblock %}
 
 {% block head_extra %}
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="{{ url_for('static', filename='theme.js') }}?t={{ timestamp | default(0) }}"></script>
+    <script src="{{ url_for('static', filename='theme.js') }}?v={{ app_version }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -200,9 +199,9 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?t={{ timestamp | default(0) }}"></script>
-    <script src="{{ url_for('static', filename='scripts-captcha.js') }}?t={{ timestamp | default(0) }}"></script>
-    <script>
+    <script src="{{ url_for('static', filename='utils.js') }}?v={{ app_version }}"></script>
+    <script src="{{ url_for('static', filename='scripts-captcha.js') }}?v={{ app_version }}"></script>
+    <script nonce="{{ g.csp_nonce }}">
         const csrfToken = "{{ csrf_token() }}";
         const stackDomain = "{{ domain }}";
         // Initialize Lucide icons

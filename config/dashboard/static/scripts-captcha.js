@@ -181,18 +181,48 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     captchaBody.addEventListener('click', (e) => {
+        const toggleBtn = e.target.closest('.toggle-secret-btn');
+        if (toggleBtn) {
+            const tr = toggleBtn.closest('tr');
+            const input = tr ? tr.querySelector('.secret-key-input') : null;
+            if (input && input.value) {
+                const show = input.type === 'password';
+                input.type = show ? 'text' : 'password';
+                toggleBtn.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}"></i>`;
+                if (window.lucide) lucide.createIcons({ root: toggleBtn });
+            }
+            return;
+        }
+
         const clearBtn = e.target.closest('.clear-keys-btn');
         if (clearBtn) {
             const tr = clearBtn.closest('tr');
             if (tr) {
                 const id = tr.dataset.id;
-                const row = currentData.find(r => r._id === id);
-                if (row) {
-                    row.site_key = '';
-                    row.secret_key = '';
-                    checkForChanges();
-                    renderTables();
+                const idx = currentData.findIndex(r => r._id === id);
+                if (idx === -1) return;
+                const row = currentData[idx];
+                if (row.enabled === false) {
+                    // Disabled rows keep their keys stored in the CSV: the
+                    // trash button removes them for good.
+                    currentData.splice(idx, 1);
+                } else {
+                    // Disabling preserves the keys (commented out in the CSV).
+                    row.enabled = false;
                 }
+                checkForChanges();
+                renderTables();
+            }
+        }
+
+        const restoreBtn = e.target.closest('.restore-keys-btn');
+        if (restoreBtn) {
+            const tr = restoreBtn.closest('tr');
+            const row = tr && currentData.find(r => r._id === tr.dataset.id);
+            if (row) {
+                row.enabled = true;
+                checkForChanges();
+                renderTables();
             }
         }
     });
@@ -228,8 +258,10 @@ async function loadCaptchas() {
 
         currentData = [];
         const existingMap = new Map();
+        // Disabled (#-commented) entries are loaded too: they must survive a
+        // save (full-replace) instead of being silently deleted from the CSV.
         data.forEach(d => {
-            if (d.root_domain && d.enabled !== false) {
+            if (d.root_domain) {
                 existingMap.set(d.root_domain.toLowerCase(), d);
             }
         });
@@ -315,9 +347,12 @@ function renderTables() {
                                orig.site_key !== row.site_key || 
                                orig.secret_key !== row.secret_key;
                               
+            const isDisabled = row.enabled === false;
             const isConfigured = row.site_key && row.secret_key;
 
-            if (isUnsaved) {
+            if (isDisabled) {
+                tr.className = 'row-disabled-tint';
+            } else if (isUnsaved) {
                 tr.className = 'row-unsaved-tint';
             } else if (isConfigured) {
                 tr.className = 'row-configured-tint';
@@ -325,10 +360,11 @@ function renderTables() {
                 tr.className = 'row-unconfigured-tint';
             }
 
-            const statusIcon = isConfigured ? 
-                '<i data-lucide="shield-check" class="captcha-icon-active"></i>' : 
+            const statusIcon = (isConfigured && !isDisabled) ?
+                '<i data-lucide="shield-check" class="captcha-icon-active"></i>' :
                 '<i data-lucide="shield-off" class="captcha-icon-inactive"></i>';
             const orphanLabel = row.isOrphan ? '<span class="captcha-orphan-label">(Orphan)</span>' : '';
+            const disabledLabel = isDisabled ? '<span class="captcha-disabled-label">Disabled</span>' : '';
 
             tr.innerHTML = `
                 <td data-label="Root Domain">
@@ -338,6 +374,7 @@ function renderTables() {
                         </div>
                         <span class="captcha-domain-text">${escapeHtml(row.root_domain)}</span>
                         ${orphanLabel}
+                        ${disabledLabel}
                     </div>
                 </td>
                 <td data-label="CAPTCHA Provider">
@@ -351,12 +388,18 @@ function renderTables() {
                     <input type="text" class="data-input site-key-input" value="${escapeHtml(row.site_key)}" placeholder="Site Key">
                 </td>
                 <td data-label="Secret Key">
-                    <input type="text" class="data-input secret-key-input" value="${escapeHtml(row.secret_key)}" placeholder="Secret Key">
+                    <div class="secret-key-wrapper">
+                        <input type="password" class="data-input secret-key-input" value="${escapeHtml(row.secret_key)}" placeholder="Secret Key" autocomplete="new-password" spellcheck="false">
+                        <button type="button" class="btn btn-xs toggle-secret-btn" title="${row.secret_key ? 'Show/hide key' : 'Enter secret key'}">
+                            <i data-lucide="eye"></i>
+                        </button>
+                    </div>
                 </td>
                 <td data-label="Action" class="cell-center">
-                    <button class="btn btn-danger btn-xs clear-keys-btn" title="Clear keys (Disable CAPTCHA)">
-                        <i data-lucide="x-circle"></i>
-                    </button>
+                    ${isDisabled
+                        ? `<button class="btn btn-xs restore-keys-btn" title="Re-enable CAPTCHA with the stored keys"><i data-lucide="rotate-ccw"></i></button>
+                           <button class="btn btn-danger btn-xs clear-keys-btn" title="Remove stored keys from file"><i data-lucide="trash-2"></i></button>`
+                        : `<button class="btn btn-danger btn-xs clear-keys-btn" title="Disable CAPTCHA (keys are kept)"><i data-lucide="x-circle"></i></button>`}
                 </td>
             `;
             captchaBody.appendChild(tr);
@@ -375,7 +418,8 @@ function checkForChanges() {
         if (!orig || 
             orig.provider !== row.provider ||
             orig.site_key !== row.site_key ||
-            orig.secret_key !== row.secret_key) {
+            orig.secret_key !== row.secret_key ||
+            orig.enabled !== row.enabled) {
             changed = true;
             break;
         }
@@ -440,6 +484,17 @@ function validateData() {
 
 
 
+/** Sanitize captcha payload for API (shape expected by /dm-api/captchas). */
+function getCleanCaptchaPayload(row) {
+    return {
+        root_domain: (row.root_domain || '').trim().toLowerCase(),
+        provider: (row.provider || '').trim().toLowerCase(),
+        site_key: (row.site_key || '').trim(),
+        secret_key: (row.secret_key || '').trim(),
+        enabled: row.enabled !== false
+    };
+}
+
 // Save back to CSV via POST
 async function saveChanges() {
     const errors = validateData();
@@ -453,8 +508,10 @@ async function saveChanges() {
     lucide.createIcons();
 
     try {
-        // Send all entries: active (enabled=true) + disabled (enabled=false)
-        const payload = currentData.filter(r => r.site_key.trim() && r.secret_key.trim()).map(getCleanPayload);
+        // Rows without keys are a UI artifact (one per active domain without
+        // CAPTCHA): they are not stored. Rows with keys — active or disabled —
+        // are sent so disabled entries survive the full-replace save.
+        const payload = currentData.filter(r => r.site_key.trim() && r.secret_key.trim()).map(getCleanCaptchaPayload);
         const response = await fetch('/dm-api/captchas', {
             method: 'POST',
             headers: {

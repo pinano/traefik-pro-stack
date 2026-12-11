@@ -923,7 +923,29 @@ document.addEventListener('DOMContentLoaded', () => {
                     updateDeployUI(actionRequired);
                 }
             } else {
-                showToast('Error saving changes', 'danger');
+                const result = await response.json().catch(() => null);
+                const details = (result && result.errors) || [];
+
+                // Map per-row server errors (e.g. "[bad-domain.com] Invalid ...")
+                // back onto the matching table rows.
+                details.forEach(err => {
+                    const match = err.match(/^\[([^\]]+)\]/);
+                    if (!match) return;
+                    const errDomain = match[1].trim().toLowerCase();
+                    document.querySelectorAll('#domains-body tr, #deleted-domains-body tr').forEach(row => {
+                        const domainInput = row.querySelector('input[data-key="domain"]');
+                        if (domainInput && domainInput.value.trim().toLowerCase() === errDomain) {
+                            row.classList.add('row-error');
+                            domainInput.classList.add('input-error');
+                        }
+                    });
+                });
+
+                if (details.length > 0) {
+                    showToast((result && result.message) || 'Error saving changes', 'danger', true, details);
+                } else {
+                    showToast((result && result.message) || 'Error saving changes', 'danger');
+                }
                 saveBtn.disabled = false;
             }
         } catch (error) {
@@ -985,7 +1007,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const headers = ['domain', 'redirection', 'service_name', 'anubis_subdomain', 'rate', 'burst', 'concurrency'];
         const csvContent = "# " + headers.join(', ') + "\n\n"
             + allDomains.map(d => {
-                let rowData = headers.map(header => d[header] || '').join(',');
+                let rowData = headers.map(header => csvEscape(d[header] || '')).join(',');
                 if (d.enabled === false) {
                     return '# ' + rowData;
                 }

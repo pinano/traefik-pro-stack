@@ -15,7 +15,7 @@ from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WH
 from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets
 from utils.csv_manager import (
     read_csv, write_csv, read_captcha_csv, write_captcha_csv,
-    validate_domain_data, validate_captcha_data, get_root_domain,
+    validate_captcha_data, get_root_domain, get_domain_data_error,
     BUILTIN_WHITELIST_ENTRIES, validate_whitelist_entry, sanitize_whitelist_comment,
     read_whitelist_csv, write_whitelist_csv, read_env_whitelist, is_ip_covered_by_entries, is_covered_by_builtin,
 )
@@ -99,7 +99,7 @@ def api_domains():
         seen_domains = {}
         duplicates = []
         for entry in data:
-            if not entry.get('enabled', True):
+            if not isinstance(entry, dict) or not entry.get('enabled', True):
                 continue
             domain = entry.get('domain', '').strip().lower()
             if not domain:
@@ -108,41 +108,78 @@ def api_domains():
                 if domain not in duplicates:
                     duplicates.append(domain)
             seen_domains[domain] = True
-        
+
         if duplicates:
             return jsonify({
-                'status': 'error', 
+                'status': 'error',
                 'message': f'Duplicate domains found: {", ".join(duplicates)}',
                 'duplicates': duplicates
             }), 400
-            
-        current_data = read_csv()
-        incoming_map = {}
-        for entry in data:
-            d = entry.get('domain', '').strip().lower()
-            if d:
-                incoming_map[d] = entry
 
-        final_list = []
-        processed_domains = set()
-
-        for existing_entry in current_data:
-            d_existing = existing_entry.get('domain', '').strip().lower()
-            if d_existing in incoming_map:
-                final_list.append(incoming_map[d_existing])
-                processed_domains.add(d_existing)
-        
+        # Row-level validation: reject the whole payload if any entry is
+        # structurally invalid. write_csv() silently skips invalid rows, so
+        # without this check a bad field (e.g. a rate of "60/m") would drop
+        # the row from domains.csv while the UI reported success.
+        errors = []
         for entry in data:
-            d = entry.get('domain', '').strip().lower()
-            if d and d not in processed_domains:
-                final_list.append(entry)
-                processed_domains.add(d)
-        
+            if not isinstance(entry, dict):
+                errors.append("[Invalid] Each entry must be an object.")
+                continue
+            err_msg = get_domain_data_error(entry)
+            if err_msg:
+                label = entry.get('domain', '').strip() or 'Empty'
+                errors.append(f"[{label}] {err_msg}")
+
+        if errors:
+            return jsonify({
+                'status': 'error',
+                'message': 'Domain validation failed.',
+                'errors': errors
+            }), 400
+
+        # Serialize read-modify-write against concurrent saves and config
+        # regeneration (restart-internal.sh holds this lock while it reads
+        # domains.csv to rebuild the Traefik dynamic config).
+        lock_fd = _acquire_restart_lock(timeout_sec=5.0)
+        if lock_fd is None:
+            return jsonify({
+                'status': 'error',
+                'message': 'Another configuration reload is already in progress. Please try again in a few seconds.',
+            }), 409
+
         try:
+            current_data = read_csv()
+            incoming_map = {}
+            for entry in data:
+                d = entry.get('domain', '').strip().lower()
+                if d:
+                    incoming_map[d] = entry
+
+            final_list = []
+            processed_domains = set()
+
+            for existing_entry in current_data:
+                d_existing = existing_entry.get('domain', '').strip().lower()
+                if d_existing in incoming_map:
+                    final_list.append(incoming_map[d_existing])
+                    processed_domains.add(d_existing)
+
+            for entry in data:
+                d = entry.get('domain', '').strip().lower()
+                if d and d not in processed_domains:
+                    final_list.append(entry)
+                    processed_domains.add(d)
+
             write_csv(final_list)
         except Exception as e:
             log.error("Failed to write domains.csv: %s", e)
             return jsonify({'status': 'error', 'message': 'Failed to save changes to disk. Check server logs.'}), 500
+        finally:
+            try:
+                fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            lock_fd.close()
         return jsonify({'status': 'success'})
 
 @api_bp.route('/dm-api/captchas', methods=['GET', 'POST'])
@@ -184,13 +221,25 @@ def api_captchas():
             log.error("Failed to read domains.csv during captcha validation: %s", e)
             active_root_domains = set()
 
+        # Only verify secret keys online when they (or their provider) actually
+        # changed: re-verifying unchanged keys on every save adds latency and
+        # spams the provider APIs with dummy-token requests.
+        try:
+            prev_keys = {
+                e['root_domain']: (e.get('provider', ''), e.get('secret_key', ''))
+                for e in read_captcha_csv()
+            }
+        except Exception as e:
+            log.error("Failed to read captcha_keys.csv before verification: %s", e)
+            prev_keys = {}
+
         errors = []
         warnings = []
         entries_to_verify = []
 
         for entry in data:
             domain = entry.get('root_domain', '').strip().lower()
-            
+
             domain_pattern = re.compile(r'^[a-zA-Z0-9][-a-zA-Z0-9\.]*\.[a-zA-Z0-9][-a-zA-Z0-9]*[a-zA-Z0-9]$')
             if not domain or not domain_pattern.match(domain):
                 errors.append(f"[{domain or 'Empty'}] The domain is invalid or empty.")
@@ -236,7 +285,7 @@ def api_captchas():
                     errors.append(f"[{domain}] Invalid Secret Key format for reCAPTCHA.")
                     has_structural_error = True
 
-            if not has_structural_error:
+            if not has_structural_error and prev_keys.get(domain) != (provider, secret_key):
                 entries_to_verify.append((domain, provider, secret_key))
 
         if entries_to_verify:
@@ -275,10 +324,17 @@ def _get_python_cmd():
             return candidate if candidate.startswith('python') else os.path.join(BASE_DIR, candidate)
     return 'python3'
 
+# Ordered candidates for the cross-process lock file: the first location
+# that can be opened wins. Tests monkeypatch this to point at tmp_path.
+_LOCK_FILE_CANDIDATES = [
+    '/run/lock/stack-restart.lock',
+    os.path.join(tempfile.gettempdir(), 'stack-restart.lock'),
+]
+
+
 def _acquire_restart_lock(timeout_sec=5.0):
-    lock_candidates = ['/run/lock/stack-restart.lock', os.path.join(tempfile.gettempdir(), 'stack-restart.lock')]
     lock_fd = None
-    for path in lock_candidates:
+    for path in _LOCK_FILE_CANDIDATES:
         try:
             lock_dir = os.path.dirname(path)
             if lock_dir:
@@ -569,21 +625,6 @@ def _check_single_domain(entry, expected_ip, services):
     return result
 
 
-@api_bp.route('/dm-api/check-domain', methods=['POST'])
-@limiter.exempt
-@login_required
-def check_domain():
-    entry = request.json
-    expected_ip, err = _resolve_expected_ip()
-    if err:
-        return jsonify({'status': 'error', 'domain': err,
-                        'redirection': {'status': 'skipped'},
-                        'service': {'status': 'found'},
-                        'anubis': {'status': 'skipped'}})
-    services = get_external_services()
-    return jsonify(_check_single_domain(entry, expected_ip, services))
-
-
 @api_bp.route('/dm-api/check-domains-batch', methods=['POST'])
 @limiter.exempt
 @login_required
@@ -628,26 +669,53 @@ def check_domains_batch():
 @api_bp.route('/dm-api/apply-config-stream', methods=['POST'])
 @login_required
 def apply_config_stream():
+    lock_fd = _acquire_restart_lock(timeout_sec=5.0)
+    if lock_fd is None:
+        def generate_busy():
+            yield "data: ❌ Another configuration reload or restart is already in progress. Please wait for it to finish and try again.\n\n"
+            yield "data: [Process finished with code 1]\n\n"
+        return Response(generate_busy(), mimetype='text/event-stream')
+
     def generate():
-        python_cmd = _get_python_cmd()
-        local_env = get_subprocess_env()
+        process = None
+        try:
+            python_cmd = _get_python_cmd()
+            local_env = get_subprocess_env()
 
-        process = subprocess.Popen(
-            [python_cmd, GENERATE_CONFIG_SCRIPT],
-            cwd=BASE_DIR,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=local_env
-        )
+            process = subprocess.Popen(
+                [python_cmd, GENERATE_CONFIG_SCRIPT],
+                cwd=BASE_DIR,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=local_env
+            )
 
-        for line in process.stdout:
-            yield f"data: {redact_secrets(line, local_env)}\n\n"
+            for line in process.stdout:
+                yield f"data: {redact_secrets(line, local_env)}\n\n"
 
-        process.stdout.close()
-        return_code = process.wait()
-        yield f"data: [Process finished with code {return_code}]\n\n"
+            process.stdout.close()
+            return_code = process.wait()
+            yield f"data: [Process finished with code {return_code}]\n\n"
+        finally:
+            # If the client disconnected, the generator is closed while the
+            # child is still generating. Terminate it BEFORE releasing the
+            # lock, so a follow-up reload can never overlap an in-flight
+            # generation. generate-config.py writes atomically, so killing it
+            # is safe at any point: files end up either old or complete.
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            try:
+                fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            lock_fd.close()
 
     return Response(generate(), mimetype='text/event-stream')
 

@@ -1,7 +1,8 @@
 import os
+import secrets
 import time
 import logging
-from flask import Flask
+from flask import Flask, g, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 from extensions import limiter
 from blueprints.auth import auth_bp
@@ -45,19 +46,34 @@ def inject_version():
     maintenance_active = os.path.exists(os.path.join(app_path, 'config', '.maintenance_mode'))
     return dict(app_version=APP_VERSION, maintenance_active=maintenance_active, timestamp=int(time.time()))
 
+@app.before_request
+def generate_csp_nonce():
+    # One-time nonce per HTML response. The templates stamp it onto every
+    # inline <script> (nonce="{{ g.csp_nonce }}") so script-src can drop
+    # 'unsafe-inline' entirely.
+    g.csp_nonce = secrets.token_urlsafe(16)
+
 @app.after_request
 def set_security_headers(response):
+    # Static assets are versioned via ?v={{ app_version }}, so they can be
+    # cached aggressively: the URL changes on every release, invalidating
+    # the cache without any revalidation round-trip.
+    if request.endpoint == 'static' and response.status_code == 200:
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+
+    nonce = g.get('csp_nonce', '')
+    script_src = f"script-src 'self' 'nonce-{nonce}'; " if nonce else "script-src 'self'; "
+
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('X-Frame-Options', 'DENY')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     response.headers.setdefault(
         'Content-Security-Policy',
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://unpkg.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
+        + script_src +
+        "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; "
-        "connect-src 'self' https://raw.githubusercontent.com https://unpkg.com; "
+        "connect-src 'self' https://raw.githubusercontent.com; "
         "frame-ancestors 'none';"
     )
     return response

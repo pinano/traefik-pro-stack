@@ -47,7 +47,7 @@ import csv
 import base64
 import subprocess
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 
@@ -153,7 +153,9 @@ def extract_cert_expiration(cert_b64):
         matches = re.findall(b'\x17\x0d([0-9]{12}Z)', der)
         if len(matches) >= 2:
             date_str = matches[1].decode('ascii')
-            dt = datetime.strptime(date_str, '%y%m%d%H%M%SZ')
+            # notAfter is UTC in X.509; tag it explicitly so .timestamp()
+            # does not interpret it in the host's local timezone.
+            dt = datetime.strptime(date_str, '%y%m%d%H%M%SZ').replace(tzinfo=timezone.utc)
             return dt.timestamp()
     except Exception:
         pass
@@ -164,7 +166,7 @@ def extract_cert_expiration(cert_b64):
         stdout, _ = process.communicate(input=cert_pem)
         if process.returncode == 0 and '=' in stdout:
             date_str = stdout.strip().split('=', 1)[1]
-            dt = datetime.strptime(date_str, '%b %d %H:%M:%S %Y GMT')
+            dt = datetime.strptime(date_str, '%b %d %H:%M:%S %Y GMT').replace(tzinfo=timezone.utc)
             return dt.timestamp()
     except Exception:
         pass

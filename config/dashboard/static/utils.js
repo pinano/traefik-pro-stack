@@ -22,6 +22,12 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+/** Escape a single CSV field per RFC 4180 (quote if it contains , " or newline). */
+function csvEscape(value) {
+    const str = String(value == null ? '' : value);
+    return /[",\r\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+}
+
 /** Show a toast notification */
 function showToast(message, type = 'info', persistent = false, details = []) {
     const toast = document.getElementById('toast');
