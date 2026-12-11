@@ -4,5 +4,12 @@
 </footer>
 
 <script nonce="{{ g.csp_nonce }}">
-    initVersionCheck("{{ app_version }}".trim());
+    // Runs after all synchronous scripts have executed (utils.js defines
+    // initVersionCheck); the typeof guard keeps stale cached copies of
+    // utils.js from throwing a ReferenceError on every page.
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof initVersionCheck === 'function') {
+            initVersionCheck("{{ app_version }}".trim());
+        }
+    });
 </script>

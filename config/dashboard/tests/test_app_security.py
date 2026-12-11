@@ -61,3 +61,14 @@ class TestStaticCaching:
         # revalidate (the CSP nonce rotates per response).
         resp = dashboard_client.get('/login')
         assert resp.headers.get('Cache-Control') != 'public, max-age=31536000, immutable'
+
+    def test_static_version_key_changes_with_content(self, dashboard_client):
+        # The ?v= cache key must NOT be the date-only APP_VERSION: consecutive
+        # image builds can share it, and immutable caching would then serve
+        # stale JavaScript against the new HTML. It must be a per-build hash.
+        import re
+        resp = dashboard_client.get('/certs')
+        match = re.search(r'\?v=([0-9a-f]{16})', resp.get_data(as_text=True))
+        assert match, 'static assets must be versioned with the 16-hex per-build hash'
+        from app import STATIC_VERSION
+        assert match.group(1) == STATIC_VERSION

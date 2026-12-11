@@ -3,7 +3,7 @@
 {% block title %}{{ domain }} - Dashboard{% endblock %}
 
 {% block head_extra %}
-    <script src="{{ url_for('static', filename='theme.js') }}?v={{ app_version }}"></script>
+    <script src="{{ url_for('static', filename='theme.js') }}?v={{ static_version }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -213,7 +213,7 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?v={{ app_version }}"></script>
+    <script src="{{ url_for('static', filename='utils.js') }}?v={{ static_version }}"></script>
     <script nonce="{{ g.csp_nonce }}">
         lucide.createIcons();
     </script>
