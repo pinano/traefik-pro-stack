@@ -18,38 +18,45 @@ HCAPTCHA_SECRET_KEY_RE = re.compile(r'^(0x[0-9a-fA-F]{40}|[0-9a-fA-F]{8}-[0-9a-f
 
 RECAPTCHA_KEY_RE = re.compile(r'^[A-Za-z0-9-_]{35,50}$')
 
-def validate_domain_data(entry):
-    domain_pattern = re.compile(r'^[a-zA-Z0-9][-a-zA-Z0-9\.]*\.[a-zA-Z0-9][-a-zA-Z0-9]*[a-zA-Z0-9]$')
-    redir_pattern = re.compile(r'^[a-zA-Z0-9\.\-\_\/\:\?\&\=\#\%\+]+$')
-    service_pattern = re.compile(r'^[a-zA-Z0-9\-\_]+$')
-    anubis_pattern = re.compile(r'^[a-zA-Z0-9\-]+$')
-    
+# Domain entry validation patterns (compiled once at import).
+# The negative lookahead rejects consecutive dots ('example..com'), which the
+# original character-class pattern let slip through via backtracking.
+DOMAIN_PATTERN = re.compile(r'^(?!.*\.\.)[a-zA-Z0-9][-a-zA-Z0-9\.]*\.[a-zA-Z0-9][-a-zA-Z0-9]*[a-zA-Z0-9]$')
+REDIR_PATTERN = re.compile(r'^[a-zA-Z0-9\.\-\_\/\:\?\&\=\#\%\+]+$')
+SERVICE_PATTERN = re.compile(r'^[a-zA-Z0-9\-\_]+$')
+ANUBIS_PATTERN = re.compile(r'^[a-zA-Z0-9\-]+$')
+
+def get_domain_data_error(entry):
+    """
+    Return a human-readable error message describing why the entry is invalid,
+    or None if it is valid. Single source of truth shared by read_csv (filter),
+    write_csv (guard) and the /dm-api/domains POST validation.
+    """
     domain = entry.get('domain', '').strip()
     service_name = entry.get('service_name', '').strip()
-    
-    if not domain or not service_name:
-        return False
-        
-    if not domain_pattern.match(domain):
-        return False
-        
-    if not service_pattern.match(service_name):
-        return False
-        
+
+    if not domain:
+        return 'Domain is required.'
+    if not service_name:
+        return 'Service is required.'
+    if not DOMAIN_PATTERN.match(domain):
+        return f"Invalid domain format '{domain}'."
+    if not SERVICE_PATTERN.match(service_name):
+        return f"Invalid service name '{service_name}' (only letters, numbers, hyphens and underscores)."
     redir = entry.get('redirection', '').strip()
-    if redir and not redir_pattern.match(redir):
-        return False
-        
+    if redir and not REDIR_PATTERN.match(redir):
+        return f"Invalid redirection '{redir}'."
     anubis = entry.get('anubis_subdomain', '').strip()
-    if anubis and not anubis_pattern.match(anubis):
-        return False
-        
+    if anubis and not ANUBIS_PATTERN.match(anubis):
+        return f"Invalid Anubis subdomain '{anubis}'."
     for field in ['rate', 'burst', 'concurrency']:
         val = entry.get(field, '')
         if val and not str(val).isdigit():
-            return False
-            
-    return True
+            return f"Invalid {field} value '{val}' (must be a whole number)."
+    return None
+
+def validate_domain_data(entry):
+    return get_domain_data_error(entry) is None
 
 def get_root_domain(domain):
     extracted = tldextract.extract(domain)
@@ -57,10 +64,18 @@ def get_root_domain(domain):
         return f"{extracted.domain}.{extracted.suffix}"
     return domain
 
-def read_csv():
+def read_csv_report():
+    """Read domains.csv, returning (valid_rows, skipped_rows).
+
+    `skipped_rows` lists the rows that failed validation as dicts with the
+    offending domain and the reason, so callers can surface them (UI banner,
+    logs) instead of dropping them silently. A skipped row is also excluded
+    from any subsequent full-replace save, which is why it must be visible.
+    """
     data = []
+    skipped = []
     if not os.path.exists(DOMAINS_CSV_PATH):
-        return data
+        return data, skipped
     with open(DOMAINS_CSV_PATH, mode='r', encoding='utf-8') as f:
         reader = csv.reader(f)
         for row in reader:
@@ -69,7 +84,7 @@ def read_csv():
 
             enabled = True
             first_col = row[0].strip()
-            
+
             if first_col.startswith('#'):
                 clean_content = first_col.lstrip('#').strip()
                 if 'domain' in clean_content.lower() and len(row) > 1 and 'redirection' in row[1].lower():
@@ -78,10 +93,10 @@ def read_csv():
                     continue
                 enabled = False
                 row[0] = clean_content
-            
+
             while len(row) < 7:
                 row.append('')
-            
+
             entry = {
                 'domain': row[0].strip(),
                 'redirection': row[1].strip(),
@@ -92,10 +107,19 @@ def read_csv():
                 'concurrency': row[6].strip(),
                 'enabled': enabled
             }
-            
-            if validate_domain_data(entry):
-                data.append(entry)
 
+            error = get_domain_data_error(entry)
+            if error is None:
+                data.append(entry)
+            else:
+                log.warning("Skipping invalid row in domains.csv (domain=%r): %s", entry['domain'], error)
+                skipped.append({'domain': entry['domain'], 'error': error})
+
+    return data, skipped
+
+
+def read_csv():
+    data, _ = read_csv_report()
     return data
 
 def write_csv(data):
@@ -143,21 +167,23 @@ def write_csv(data):
             pass
         raise
 
-def validate_captcha_data(entry):
+def get_captcha_data_error(entry):
+    """Return a human-readable error for a captcha entry, or None if valid."""
     domain = entry.get('root_domain', '').strip().lower()
-    domain_pattern = re.compile(r'^[a-zA-Z0-9][-a-zA-Z0-9\.]*\.[a-zA-Z0-9][-a-zA-Z0-9]*[a-zA-Z0-9]$')
-    if not domain or not domain_pattern.match(domain):
-        return False
+    if not domain or not DOMAIN_PATTERN.match(domain):
+        return f"Invalid root domain '{domain or 'Empty'}'."
     if not entry.get('enabled', True):
-        return True
+        return None
     provider = entry.get('provider', '').strip().lower()
-    site_key = entry.get('site_key', '').strip()
-    secret_key = entry.get('secret_key', '').strip()
     if provider not in ['recaptcha', 'turnstile', 'hcaptcha']:
-        return False
-    if not site_key or not secret_key:
-        return False
-    return True
+        return f"Unknown provider '{provider}'."
+    if not entry.get('site_key', '').strip() or not entry.get('secret_key', '').strip():
+        return 'Site Key and Secret Key are required for enabled entries.'
+    return None
+
+
+def validate_captcha_data(entry):
+    return get_captcha_data_error(entry) is None
 
 def read_captcha_csv():
     data = []
@@ -189,8 +215,11 @@ def read_captcha_csv():
                 'secret_key': row[3].strip(),
                 'enabled': enabled
             }
-            if validate_captcha_data(entry):
+            error = get_captcha_data_error(entry)
+            if error is None:
                 data.append(entry)
+            else:
+                log.warning("Skipping invalid row in captcha_keys.csv (root_domain=%r): %s", entry['root_domain'], error)
     return data
 
 def write_captcha_csv(data):

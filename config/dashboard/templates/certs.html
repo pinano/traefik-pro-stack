@@ -3,8 +3,7 @@
 {% block title %}{{ domain }} - Certificates Inspector{% endblock %}
 
 {% block head_extra %}
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="{{ url_for('static', filename='theme.js') }}?t={{ timestamp | default(0) }}"></script>
+    <script src="{{ url_for('static', filename='theme.js') }}?v={{ app_version }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -129,6 +128,10 @@
                                 <i data-lucide="alert-triangle"
                                     class="cert-status-icon icon-warning"
                                     title="Expiring Soon"></i>
+                                {% elif cert.status == 'unknown' %}
+                                <i data-lucide="help-circle"
+                                    class="cert-status-icon icon-neutral"
+                                    title="Unknown (certificate could not be parsed)"></i>
                                 {% else %}
                                 <i data-lucide="x-octagon"
                                     class="cert-status-icon icon-danger"
@@ -254,9 +257,9 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='utils.js') }}?v=1.1"></script>
-    <script src="{{ url_for('static', filename='scripts-certs.js') }}?v=1.1"></script>
-    <script>
+    <script src="{{ url_for('static', filename='utils.js') }}?v={{ app_version }}"></script>
+    <script src="{{ url_for('static', filename='scripts-certs.js') }}?v={{ app_version }}"></script>
+    <script nonce="{{ g.csp_nonce }}">
         lucide.createIcons();
     </script>
 {% endblock %}
