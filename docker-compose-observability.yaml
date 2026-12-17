@@ -110,7 +110,7 @@ services:
   #  ALLOY (Log & metrics collector)
   # ===========================
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     restart: unless-stopped
     user: "root" # Alloy needs root to read logs from other containers in /var/lib/docker
     security_opt:
@@ -208,7 +208,7 @@ services:
   #  REDIS EXPORTER (Metrics for Prometheus)
   # ===========================
   redis-exporter:
-    image: oliver006/redis_exporter:v1.99.0-alpine
+    image: oliver006/redis_exporter:v1.100.0-alpine
     restart: unless-stopped
     environment:
       - REDIS_ADDR=redis:6379
