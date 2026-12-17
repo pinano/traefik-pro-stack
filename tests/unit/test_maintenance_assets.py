@@ -16,13 +16,16 @@ def _extract_maintenance_copy_snippet() -> str:
     return content[start:end]
 
 
-def test_maintenance_dist_is_bilingual_and_self_contained():
+def test_maintenance_dist_is_english_only_and_self_contained():
     dist_file = MAINT_DIR / "index.html.dist"
     assert dist_file.exists(), "config/maintenance/index.html.dist must exist"
 
     html = dist_file.read_text(encoding="utf-8")
-    assert "Servicio temporalmente no disponible" in html
+    assert '<html lang="en">' in html
     assert "Service temporarily unavailable" in html
+    assert "Servicio temporalmente no disponible" not in html
+    assert "Mantenimiento" not in html
+    assert "Español" not in html
     assert "503" not in html
     assert not re.search(r"https?://", html), "Default maintenance page must not depend on external URLs"
 

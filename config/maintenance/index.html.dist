@@ -1,49 +1,47 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>Mantenimiento · Service Unavailable</title>
+    <title>Service Unavailable</title>
     <style>
         :root {
             color-scheme: light dark;
-            --bg: #f8fafc;
+            --bg: #fafafa;
             --surface: #ffffff;
-            --border: #e2e8f0;
-            --text: #0f172a;
-            --text-muted: #475569;
-            --text-subtle: #64748b;
-            --pill-bg: #fef3c7;
-            --pill-border: #fde68a;
-            --pill-text: #92400e;
+            --border: #e4e4e7;
+            --text: #09090b;
+            --text-muted: #52525b;
+            --text-subtle: #71717a;
             --dot: #d97706;
-            --btn-bg: #0f172a;
-            --btn-text: #f8fafc;
-            --btn-hover: #1e293b;
-            --shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+            --btn-bg: #18181b;
+            --btn-text: #fafafa;
+            --btn-hover: #27272a;
+            --focus-ring: rgba(24, 24, 27, 0.25);
+            --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.08);
         }
 
         @media (prefers-color-scheme: dark) {
             :root {
-                --bg: #0b0f17;
-                --surface: #111827;
-                --border: #1f2937;
-                --text: #f8fafc;
-                --text-muted: #9ca3af;
-                --text-subtle: #6b7280;
-                --pill-bg: rgba(245, 158, 11, 0.1);
-                --pill-border: rgba(245, 158, 11, 0.25);
-                --pill-text: #fbbf24;
+                --bg: #09090b;
+                --surface: #111113;
+                --border: #27272a;
+                --text: #fafafa;
+                --text-muted: #a1a1aa;
+                --text-subtle: #71717a;
                 --dot: #f59e0b;
-                --btn-bg: #f8fafc;
-                --btn-text: #0f172a;
-                --btn-hover: #e2e8f0;
-                --shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+                --btn-bg: #fafafa;
+                --btn-text: #09090b;
+                --btn-hover: #e4e4e7;
+                --focus-ring: rgba(250, 250, 250, 0.25);
+                --shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
             }
         }
 
-        * {
+        *,
+        *::before,
+        *::after {
             box-sizing: border-box;
             margin: 0;
             padding: 0;
@@ -58,165 +56,140 @@
             align-items: center;
             justify-content: center;
             padding: 1.5rem;
-            line-height: 1.55;
+            line-height: 1.5;
             -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
         }
 
         .card {
             background-color: var(--surface);
             border: 1px solid var(--border);
-            border-radius: 16px;
+            border-radius: 12px;
             box-shadow: var(--shadow);
-            max-width: 560px;
+            max-width: 440px;
             width: 100%;
-            padding: 2.25rem;
+            padding: 2.25rem 2rem;
         }
 
-        .header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 1rem;
-            margin-bottom: 1.75rem;
-        }
-
-        .status-pill {
+        .status {
             display: inline-flex;
             align-items: center;
             gap: 0.5rem;
-            background-color: var(--pill-bg);
-            border: 1px solid var(--pill-border);
-            color: var(--pill-text);
-            border-radius: 9999px;
-            padding: 0.3rem 0.75rem;
             font-size: 0.75rem;
-            font-weight: 600;
-            letter-spacing: 0.02em;
+            font-weight: 500;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--text-subtle);
         }
 
         .status-dot {
-            width: 7px;
-            height: 7px;
+            width: 6px;
+            height: 6px;
             border-radius: 50%;
             background-color: var(--dot);
-            animation: pulse 2.2s ease-in-out infinite;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.4; }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-            .status-dot {
-                animation: none;
-            }
-        }
-
-        .icon {
-            width: 24px;
-            height: 24px;
-            color: var(--text-subtle);
             flex-shrink: 0;
         }
 
-        .lang-block + .lang-block {
-            margin-top: 1.35rem;
-            padding-top: 1.35rem;
-            border-top: 1px solid var(--border);
-        }
-
-        .lang-label {
-            display: inline-block;
-            font-size: 0.6875rem;
-            font-weight: 600;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: var(--text-subtle);
-            margin-bottom: 0.35rem;
-        }
-
-        h1, h2 {
+        h1 {
+            margin-top: 1rem;
             font-size: 1.25rem;
-            font-weight: 650;
-            letter-spacing: -0.015em;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            line-height: 1.3;
             color: var(--text);
-            margin-bottom: 0.45rem;
         }
 
         p {
+            margin-top: 0.625rem;
             font-size: 0.9375rem;
+            line-height: 1.6;
             color: var(--text-muted);
         }
 
-        .footer {
+        .actions {
             margin-top: 1.75rem;
             padding-top: 1.25rem;
             border-top: 1px solid var(--border);
             display: flex;
             align-items: center;
-            justify-content: flex-end;
-            gap: 1rem;
+            justify-content: flex-start;
         }
 
         .retry-btn {
             appearance: none;
-            border: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            border: 1px solid transparent;
             border-radius: 8px;
             background-color: var(--btn-bg);
             color: var(--btn-text);
             font-family: inherit;
             font-size: 0.8125rem;
-            font-weight: 600;
+            font-weight: 500;
             padding: 0.5rem 0.95rem;
             cursor: pointer;
-            transition: background-color 0.15s ease;
+            transition: background-color 0.15s ease, transform 0.1s ease;
         }
 
         .retry-btn:hover {
             background-color: var(--btn-hover);
         }
 
+        .retry-btn:active {
+            transform: translateY(0.5px);
+        }
+
+        .retry-btn:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 2px;
+        }
+
+        .retry-icon {
+            width: 14px;
+            height: 14px;
+            flex-shrink: 0;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .retry-btn {
+                transition: none;
+            }
+            .retry-btn:active {
+                transform: none;
+            }
+        }
+
         @media (max-width: 480px) {
             .card {
-                padding: 1.5rem;
+                padding: 1.75rem 1.5rem;
             }
 
-            .footer {
-                flex-direction: column;
-                align-items: stretch;
-                text-align: center;
+            .retry-btn {
+                width: 100%;
             }
         }
     </style>
 </head>
 <body>
     <main class="card" role="main">
-        <div class="header">
-            <span class="status-pill">
-                <span class="status-dot" aria-hidden="true"></span>
-                Mantenimiento / Maintenance
-            </span>
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"></circle>
-                <path d="M12 7v5l3 2"></path>
-            </svg>
+        <div class="status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Maintenance</span>
         </div>
 
-        <section class="lang-block" lang="es">
-            <span class="lang-label">Español</span>
-            <h1>Servicio temporalmente no disponible</h1>
-            <p>Estamos realizando tareas de mantenimiento o actualización en este servicio. Volverá a estar operativo en breve.</p>
-        </section>
+        <h1>Service temporarily unavailable</h1>
+        <p>We are performing scheduled maintenance or updates. This service will be back online shortly.</p>
 
-        <section class="lang-block" lang="en">
-            <span class="lang-label">English</span>
-            <h2>Service temporarily unavailable</h2>
-            <p>We are performing scheduled maintenance or updates on this service. It will be back online shortly.</p>
-        </section>
-
-        <div class="footer">
-            <button type="button" class="retry-btn" onclick="window.location.reload()">Reintentar / Retry</button>
+        <div class="actions">
+            <button type="button" class="retry-btn" onclick="window.location.reload()">
+                <svg class="retry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                    <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                Try again
+            </button>
         </div>
     </main>
 </body>
