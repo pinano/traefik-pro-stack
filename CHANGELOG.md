@@ -1,3 +1,7 @@
+## v2026.12.17 (2026-12-17)
+
+- refactor: redesign maintenance page template and styles (eb36f94)
+
 ## v2026.12.11 (2026-12-11)
 
 - refactor: plan_prune must not mutate its input acme_data (19f94d0)
