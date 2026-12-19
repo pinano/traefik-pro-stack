@@ -282,6 +282,7 @@ Unlike the global proxy (read-only), the Dashboard needs limited write and inspe
 |-------|-----------------|
 | Editing `dynamic-config/` directly | Edit `generate-config.py` or use Docker labels |
 | Adding global Traefik config to compose labels | Edit `traefik.yaml.template` for static config |
+| Adding a `traefik.http.routers.*` label without `entrypoints=` | Always declare `entrypoints=websecure` (or `web`/`traefik`) — routers without explicit `entryPoints` bind to the unreachable loopback `disabled` sink |
 | Hardcoding compose file lists by hand | Use / update `compose-files.sh` |
 | Suggesting `CROWDSEC_ENABLE=false` as a permanent fix | Disables the firewall entirely. Only valid for temporary debugging. |
 | Forgetting that `apache-host` requires Apache running | The TCP probe at startup determines inclusion |
@@ -478,6 +479,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Anubis per-instance headroom (256M/0.5 CPU) + host-RAM worst-case warning | ✅ Done | `docker-compose-anubis-base.yaml`, `.env.dist`, `generate-config.py` |
 | Restart mutex lockfile in `/run/lock` + distinguishable exit code 75 | ✅ Done | `scripts/restart-internal.sh` |
 | Boot-time permission policy (exec bits on bind-mounted scripts, secret-file modes, Prometheus data dir owned by `HOST_UID`) | ✅ Done | `scripts/init.d/04-permissions.sh`, `scripts/init.d/04-assets.sh` |
+| Auto-generated `@docker` routers isolated from public entryPoints (`asDefault` loopback sink, unmatchable `defaultRule`, `websecure` default TLS) | ✅ Done | `traefik.yaml.template`, `scripts/audit.sh`, `test_traefik_static_hardening.py` |
 
 ---
 

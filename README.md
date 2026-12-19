@@ -241,6 +241,8 @@ Request → [Redirect Regex] → (301/302 if matched)
 
 The UA Blacklist is a separate high-priority router, not part of the middleware chain. To change this order, modify `generate-config.py`.
 
+**No unauthenticated `@docker` bypasses:** Service-only containers with `traefik.enable=true` (both internal admin tools and external app containers routed via `domains.csv`) have their Traefik auto-generated routers isolated to an unreachable loopback-only `disabled` entrypoint (`asDefault: true`) with an unmatchable `defaultRule`, and `websecure` enforces TLS by default. All public traffic is forced through the generated routers and middleware chain above.
+
 ### Automatic Maintenance & Fallback Pages
 
 The stack runs an always-on lightweight Nginx container (`error-pages` in `docker-compose-edge.yaml`) serving `config/maintenance/index.html` via `config/maintenance/default.conf` (with `Retry-After: 300`, `Cache-Control: no-store, no-cache, must-revalidate`, and a loopback-only healthcheck at `127.0.0.1:8080/healthz`).
