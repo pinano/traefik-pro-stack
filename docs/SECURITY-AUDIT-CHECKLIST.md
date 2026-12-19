@@ -42,7 +42,8 @@ Also verify: that no new `echo` in `scripts/init.d/` prints secret values; that 
    - Router `static-assets-*` (priority 500): **fixed A2 (2026-11-21)** — now applies `crowdsec-check-assets` (bans yes, AppSec no) and rate limit 100/200. Anubis PoW is still not applied to assets by design (cookie-based flow). Verify in `routers-generated.yaml` that the chain includes `crowdsec-check-assets`.
    - ~~`botPolicy.yaml` → `good-bots` allows `Googlebot|Bingbot...` by User-Agent~~ — **removed (fixed A1, 2026-11-21)**. Guarded by `test_anubis_policy_no_spoofable_ua_allow`. Do not reintroduce `user_agent_regex` ALLOWs.
    - `botPolicy.yaml` → `/static/*` and `/assets/*` ALLOW without challenge: deliberate exception, covered by CrowdSec + rate limit on the assets router.
-3. `minVersion: VersionTLS12` present; bouncer plugin with pinned version.
+   - ~~Auto-generated `@docker` routers from service-only `traefik.enable=true` containers exposed on `:80`/`:443` without TLS or middlewares~~ — **fixed (2026-12-19)**. Isolated via loopback-only `disabled` entrypoint (`127.0.0.1:18080`, `asDefault: true`), unmatchable `providers.docker.defaultRule`, and `websecure.http.tls: {}`. Guarded by `test_traefik_static_hardening.py` and `make audit`.
+3. `minVersion: VersionTLS12`, `websecure.http.tls: {}`, `ping.entryPoint: traefik`, and isolated `asDefault` sink present; bouncer plugin with pinned version.
 
 ## 5. Docker hardening
 
@@ -60,6 +61,7 @@ Also verify: that no new `echo` in `scripts/init.d/` prints secret values; that 
 4. **Prometheus enforces server-side Basic auth** (`--web.config.file`, fixes M7): the bcrypt hash is regenerated on every `make start` from `PROMETHEUS_REMOTE_WRITE_TOKEN`. The self-scrape uses `password_file` and the healthcheck sends credentials in the URL — if you change the mechanism, keep the three in sync.
 5. **Add-first bouncer key rotation** (fixes M1): only rotates if the SHA-256 fingerprint in `.bouncer_key.fingerprint` changes. Deleting and re-adding on every boot opens a no-bouncer window (fail-open).
 6. **Generated 600 configs are read by containers running as the operator uid** (`HOST_UID`/`HOST_GID`, auto-synced on every boot — valkey, prometheus). If a container crashes with `permission denied` on a generated file, compare `id -u` with `HOST_UID` in `.env` and run `make start` again.
+7. **Auto-generated `@docker` router isolation** (`config/traefik/traefik.yaml.template`): containers that set `traefik.enable=true` only to register a `@docker` service for `routers-generated.yaml` still cause Traefik to synthesize a default router. Never remove the loopback-only `disabled` entrypoint (`asDefault: true`), the contradictory `providers.docker.defaultRule`, or `entryPoints.websecure.http.tls: {}`. Conversely, every intentional `traefik.http.routers.*` label added in compose files **must** declare `entrypoints=` explicitly (otherwise it binds to `disabled`).
 
 ## 7. Performance
 
