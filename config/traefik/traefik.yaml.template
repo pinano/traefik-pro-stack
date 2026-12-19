@@ -2,10 +2,19 @@ api:
   dashboard: true
   insecure: false
 
-# Enable ping for healthcheck
-ping: {}
+# Enable ping for healthcheck (explicitly bound to internal `traefik` entrypoint)
+ping:
+  entryPoint: traefik
 
 entryPoints:
+
+  # Loopback-only sink entrypoint marked `asDefault: true`:
+  # Containers with `traefik.enable=true` and no explicit router labels (used to
+  # register `@docker` services for `routers-generated.yaml`) attach their
+  # auto-generated router ONLY here — never to public `:80` / `:443` or `:8080`.
+  disabled:
+    address: "127.0.0.1:18080"
+    asDefault: true
 
   traefik:
     address: ":8080"
@@ -28,6 +37,9 @@ TRAEFIK_FORWARDED_HEADERS_WEB_PLACEHOLDER
   websecure:
     address: ":443"
     http3: {}
+    # Enforce TLS by default on :443 so no router attached to websecure can downgrade it to plain HTTP
+    http:
+      tls: {}
     # prevent Slowloris type attacks
     transport:
       respondingTimeouts:
@@ -56,6 +68,9 @@ providers:
   docker:
     endpoint: "tcp://docker-socket-proxy:2375"
     exposedByDefault: false
+    # Defense-in-depth: make auto-generated @docker routers mathematically unmatchable
+    # even on the unreachable loopback-only `disabled` entrypoint.
+    defaultRule: "Host(`disabled.invalid`) && !Host(`disabled.invalid`)"
 
   file:
     directory: "/dynamic-config"
