@@ -126,6 +126,11 @@ fi
 if grep -q "minVersion: VersionTLS12" config/traefik/traefik.yaml.template; then
     ok "TLS minimum version 1.2 enforced"
 fi
+if grep -q "asDefault: true" config/traefik/traefik.yaml.template && grep -q "defaultRule:" config/traefik/traefik.yaml.template; then
+    ok "Auto-generated @docker routers isolated from public entryPoints (asDefault sink + defaultRule)"
+else
+    bad "Auto-generated @docker routers are NOT isolated in traefik.yaml.template (critical auth/TLS bypass risk)"
+fi
 # Informational: Anubis PoW is intentionally not enforced on static-asset
 # URLs (cookie-based flow). CrowdSec bans ARE enforced there since 2026-11-21.
 if grep -q "static-assets-" config/traefik/dynamic-config/routers-generated.yaml 2>/dev/null; then
