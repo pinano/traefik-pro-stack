@@ -988,48 +988,66 @@ def generate_configs():
                 f"prefer unifying the captcha keys per host."
             )
 
-        for (_provider, _site, _secret), _sfx in _captcha_sets.items():
-            suffix = f"-{_sfx}" if _sfx else ''
-            captcha_config = {
-                'captchaProvider': _provider,
-                'captchaSiteKey': _site,
-                'captchaSecretKey': _secret,
-                'captchaGracePeriodSeconds': CROWDSEC_CAPTCHA_GRACE_PERIOD,
-                'captchaHTMLFilePath': '/captcha.html',
-            }
-
-            main_crowdsec_config = copy.deepcopy(base_crowdsec_config)
-            main_crowdsec_config.update(captcha_config)
-            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check{suffix}"] = {
-                'plugin': {
-                    'crowdsec': main_crowdsec_config
-                }
-            }
-
-            # Lightweight variant for the static-assets routers: enforces CrowdSec
-            # ban decisions (Redis/stream cached) but skips AppSec payload
-            # inspection so asset serving stays cheap under high traffic.
-            # Prevents banned IPs from bypassing the firewall via *.css/js/png URLs.
-            # Keeps CAPTCHA config so static files honor the solved CAPTCHA grace
-            # period in Redis instead of falling back to 403 Forbidden.
-            assets_crowdsec_config = copy.deepcopy(base_crowdsec_config)
-            assets_crowdsec_config.update(captcha_config)
-            assets_crowdsec_config['crowdsecAppsecEnabled'] = False
-            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check-assets{suffix}"] = {
-                'plugin': {
-                    'crowdsec': assets_crowdsec_config
-                }
-            }
-
-        # When captcha sets use suffixed names, the unsuffixed
-        # 'crowdsec-check' is free to serve as the plain ban-only middleware
-        # for domains without captcha.
-        if len(_captcha_sets) > 1:
+        if not _captcha_sets:
+            # No captcha configured anywhere: emit the plain ban-only pair so
+            # routers referencing 'crowdsec-check(-assets)' still resolve.
+            # Without this, a host without captcha_keys.csv would get routers
+            # pointing at a middleware that is never defined.
             traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
                 'plugin': {
                     'crowdsec': copy.deepcopy(base_crowdsec_config)
                 }
             }
+            assets_only_config = copy.deepcopy(base_crowdsec_config)
+            assets_only_config['crowdsecAppsecEnabled'] = False
+            traefik_dynamic_conf['http']['middlewares']['crowdsec-check-assets'] = {
+                'plugin': {
+                    'crowdsec': assets_only_config
+                }
+            }
+        else:
+            for (_provider, _site, _secret), _sfx in _captcha_sets.items():
+                suffix = f"-{_sfx}" if _sfx else ''
+                captcha_config = {
+                    'captchaProvider': _provider,
+                    'captchaSiteKey': _site,
+                    'captchaSecretKey': _secret,
+                    'captchaGracePeriodSeconds': CROWDSEC_CAPTCHA_GRACE_PERIOD,
+                    'captchaHTMLFilePath': '/captcha.html',
+                }
+
+                main_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+                main_crowdsec_config.update(captcha_config)
+                traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check{suffix}"] = {
+                    'plugin': {
+                        'crowdsec': main_crowdsec_config
+                    }
+                }
+
+                # Lightweight variant for the static-assets routers: enforces CrowdSec
+                # ban decisions (Redis/stream cached) but skips AppSec payload
+                # inspection so asset serving stays cheap under high traffic.
+                # Prevents banned IPs from bypassing the firewall via *.css/js/png URLs.
+                # Keeps CAPTCHA config so static files honor the solved CAPTCHA grace
+                # period in Redis instead of falling back to 403 Forbidden.
+                assets_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+                assets_crowdsec_config.update(captcha_config)
+                assets_crowdsec_config['crowdsecAppsecEnabled'] = False
+                traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check-assets{suffix}"] = {
+                    'plugin': {
+                        'crowdsec': assets_crowdsec_config
+                    }
+                }
+
+            # When captcha sets use suffixed names, the unsuffixed
+            # 'crowdsec-check' is free to serve as the plain ban-only middleware
+            # for domains without captcha.
+            if len(_captcha_sets) > 1:
+                traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
+                    'plugin': {
+                        'crowdsec': copy.deepcopy(base_crowdsec_config)
+                    }
+                }
 
     # Blocked Paths Middleware (Conditional)
     if BLOCKED_PATHS:

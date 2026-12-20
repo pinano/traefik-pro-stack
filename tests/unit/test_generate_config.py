@@ -422,9 +422,10 @@ def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
 
 def test_generate_config_assets_crowdsec_with_captcha(tmp_path):
     """
-    Tests that domains with CAPTCHA keys use a domain-specific lightweight
-    assets middleware (AppSec disabled, CAPTCHA enabled) so solved CAPTCHAs
-    are honored for static assets instead of returning 403.
+    Tests that domains with CAPTCHA keys resolve to the shared lightweight
+    assets middleware (AppSec disabled, CAPTCHA enabled — one instance per
+    captcha key set) so solved CAPTCHAs are honored for static assets
+    instead of returning 403.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
@@ -452,18 +453,24 @@ def test_generate_config_assets_crowdsec_with_captcha(tmp_path):
         config = yaml.safe_load(f)
 
     middlewares = config['http']['middlewares']
-    assert middlewares['crowdsec-check-example-com']['plugin']['crowdsec']['crowdsecAppsecEnabled'] is True
 
-    assets_captcha_plugin = middlewares['crowdsec-check-assets-example-com']['plugin']['crowdsec']
+    # One shared middleware per captcha key set: with a single key set the
+    # unsuffixed names carry the captcha config and every domain references
+    # the same instance (per-domain instances can deadlock under yaegi).
+    main_plugin = middlewares['crowdsec-check']['plugin']['crowdsec']
+    assert main_plugin['crowdsecAppsecEnabled'] is True
+    assert main_plugin['captchaProvider'] == 'turnstile'
+    assert main_plugin['captchaSiteKey'] == 'site-123'
+
+    assets_captcha_plugin = middlewares['crowdsec-check-assets']['plugin']['crowdsec']
     assert assets_captcha_plugin['crowdsecAppsecEnabled'] is False
     assert assets_captcha_plugin['captchaProvider'] == 'turnstile'
     assert assets_captcha_plugin['captchaSiteKey'] == 'site-123'
 
     sub_assets_router = config['http']['routers']['static-assets-sub-example-com']
     sub_mw = sub_assets_router['middlewares']
-    assert 'crowdsec-check-assets-example-com' in sub_mw
-    assert 'crowdsec-check-assets' not in sub_mw
-    assert sub_mw.index('crowdsec-check-assets-example-com') < sub_mw.index('security-headers')
+    assert 'crowdsec-check-assets' in sub_mw
+    assert sub_mw.index('crowdsec-check-assets') < sub_mw.index('security-headers')
 
     other_assets_router = config['http']['routers']['static-assets-other-org']
     assert 'crowdsec-check-assets' in other_assets_router['middlewares']
@@ -669,9 +676,9 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
     # 2. CrowdSec enabled, with CAPTCHA key for example.com
     cfg_cap = _run('true', "example.com, turnstile, site-123, secret-456\n")
     r2 = cfg_cap['http']['routers']['dashboard-api']
-    assert 'crowdsec-check-assets-example-com' in r2['middlewares']
-    assert 'crowdsec-check-example-com' not in r2['middlewares']
-    assert 'crowdsec-check-example-com' in cfg_cap['http']['routers']['router-dashboard-example-com']['middlewares']
+    assert 'crowdsec-check-assets' in r2['middlewares']
+    assert 'crowdsec-check' not in r2['middlewares']
+    assert 'crowdsec-check' in cfg_cap['http']['routers']['router-dashboard-example-com']['middlewares']
 
     # 3. CrowdSec disabled
     cfg_off = _run('false')
