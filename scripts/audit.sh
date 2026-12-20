@@ -179,12 +179,18 @@ check_proxy_grants "docker-compose-dashboard.yaml" "docker-socket-proxy-dashboar
     POST:1 DELETE:1 EXEC:1 IMAGES:1 VOLUMES:1 BUILD:0 COMMIT:0 SWARM:0 SECRETS:0 CONFIGS:0
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    latest=$(docker ps --format '{{.Image}}' | grep -E ':(latest)$|^[a-z0-9_/.-]+$' | head -5)
+    # Exclude ephemeral OpenCode/T3 GitHub MCP servers: session tooling spawned
+    # outside the stack with no tag, recreated on every session — not a
+    # deployable image, so a floating-tag warning is meaningless for it.
+    # Bare 12-hex image IDs are digest/ID-pinned containers (deterministic),
+    # not floating refs. Moving tags beyond :latest (nightly, edge...) count too.
+    latest=$(docker ps --format '{{.Image}}' | grep -v 'github-mcp-server' | grep -vE '^[0-9a-f]{12}$' | grep -E ':(latest|nightly|main|dev|stable|edge)$|^[a-z0-9_/.-]+$' | head -5)
     if [ -n "$latest" ]; then warn "Containers using floating/:latest tags:\n$latest"; else ok "No floating image tags"; fi
 
-    # Exclude the audit's own ephemeral curl container (name: audit-curl):
-    # it lives a few seconds inside this audit and has no memory limit by design.
-    nolimit=$(docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.Memory}}' | awk '$2==0{print $1}' | grep -v '/audit-curl' | head -10)
+    # Exclude the audit's own ephemeral curl container (name: audit-curl) and
+    # OpenCode/T3's per-session GitHub MCP servers (random names by design):
+    # both are transient tooling outside the stack, not deployable services.
+    nolimit=$(docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.Config.Image}} {{.HostConfig.Memory}}' | awk '$3==0{print $1, $2}' | grep -vE 'audit-curl|github-mcp-server' | head -10)
     if [ -n "$nolimit" ]; then warn "Containers without memory limit: $nolimit"; else ok "All running containers have memory limits"; fi
 
     # Resolve the STACK's global socket-proxy via labels (the bare-named
