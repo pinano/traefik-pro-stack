@@ -560,3 +560,35 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
         echo "✅ Drift check: pinned IPs match the live containers (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)."
     fi
 fi
+
+# =============================================================================
+# Traefik network-attachment check
+# Pinned IPs are only reachable if the traefik container is attached to the
+# `crowdsec` (LAPI/AppSec) and `anubis` (redis) networks. Those attachments
+# come from docker-compose-edge.yaml + ensure-networks.sh; a container
+# recreated before that fix silently loses them and the bouncer fail-opens
+# on every request even though the pinned IPs still match. Alert on detach.
+# Fix: run ensure-networks.sh (or make start) to re-attach.
+# =============================================================================
+if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
+    echo ""
+    echo "🔍 Checking traefik network attachments (crowdsec, anubis)..."
+
+    TR_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+    if [ -z "$TR_ID" ]; then
+        echo "⚠️  Attachment check: traefik container not found — skipping."
+    else
+        DETACHED=""
+        for net in crowdsec anubis; do
+            if ! docker inspect "$TR_ID" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null | grep -q "\b$net\b"; then
+                DETACHED="$DETACHED $net"
+            fi
+        done
+        if [ -n "$DETACHED" ]; then
+            echo "🚨 Attachment check: traefik is NOT attached to:$DETACHED"
+            send_telegram "🚨 <b>Traefik network detach</b>: the traefik container is not attached to:<code>${DETACHED}</code>%0AThe bouncer cannot reach LAPI/Redis and every request is failing open (no WAF, no bans).%0A👉 <b>Action required:</b> run <code>scripts/ensure-networks.sh</code> (or <code>make start</code>) to re-attach."
+        else
+            echo "✅ Attachment check: traefik is attached to crowdsec and anubis."
+        fi
+    fi
+fi
