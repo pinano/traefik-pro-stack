@@ -421,20 +421,27 @@ $ct"
     #     collapses every suffix to the plain names).
     #   * N > 1 sets → 2N suffixed middlewares plus the unsuffixed ban-only
     #     pair used by domains without captcha (2N+2).
-    TRAEFIK_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+    # Running only: a stopped/leftover traefik container would silently break
+    # the API query below (docker ps -aq would happily select it).
+    TRAEFIK_CT=$(docker ps -q --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
     if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env; then
         captcha_sets=$(awk -F, '{ line=$0; sub(/^[ \t]+/, "", line); if (line !~ /^#/ && NF>=4 && $1 != "") print $2","$3","$4 }' config/crowdsec/captcha_keys.csv 2>/dev/null | sort -u | wc -l)
         expected=2
         if [ "$captcha_sets" -gt 1 ]; then expected=$((2 * captcha_sets + 2)); fi
-        api=$(docker run --rm --name audit-curl --label DCB-Notifications=none --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
-        cs=$(echo "$api" | grep -o '"name":"crowdsec-check[^"]*"' | sort -u)
-        cs_count=$(echo "$cs" | wc -l)
-        if [ "$cs_count" -eq "$expected" ] \
-            && echo "$cs" | grep -q 'crowdsec-check@file' \
-            && echo "$cs" | grep -q 'crowdsec-check-assets@file'; then
-            ok "Bouncer middlewares: $cs_count/expected $expected (crowdsec-check + crowdsec-check-assets present)"
+        api=$(docker run --rm --name "audit-curl-$$" --label DCB-Notifications=none --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
+        if [ -z "$api" ]; then
+            ct_name=$(docker inspect --format '{{.Name}}' "$TRAEFIK_CT" 2>/dev/null | tr -d '/')
+            bad "Bouncer middleware invariant unverifiable — Traefik API returned nothing via container ${ct_name:-$TRAEFIK_CT} (curl image pull failed? API entrypoint disabled?)"
         else
-            bad "Bouncer middleware invariant broken — expected $expected (captcha key sets: $captcha_sets), got: ${cs:-none}"
+            cs=$(echo "$api" | grep -o '"name":"crowdsec-check[^"]*"' | sort -u)
+            cs_count=$(echo "$cs" | wc -l)
+            if [ "$cs_count" -eq "$expected" ] \
+                && echo "$cs" | grep -q 'crowdsec-check@file' \
+                && echo "$cs" | grep -q 'crowdsec-check-assets@file'; then
+                ok "Bouncer middlewares: $cs_count/expected $expected (crowdsec-check + crowdsec-check-assets present)"
+            else
+                bad "Bouncer middleware invariant broken — expected $expected (captcha key sets: $captcha_sets), got: ${cs:-none}"
+            fi
         fi
     elif [ -n "$TRAEFIK_CT" ]; then
         warn "CROWDSEC_BOUNCER_ENABLE != true — skipping bouncer middleware invariant"
