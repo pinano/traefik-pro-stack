@@ -524,3 +524,39 @@ echo "   - LAPI: healthy"
 echo "   - Registered bouncers: $BOUNCER_COUNT"
 echo "   - Active bans: $DECISION_COUNT"
 echo "   - Alerts (24h): $ALERTS_24H"
+
+# =============================================================================
+# Pinned-IP drift check
+# The bouncer config pins crowdsecLapiHost / crowdsecAppsecHost /
+# redisCacheHost to container IPs resolved at config-generation time. If the
+# crowdsec or redis containers are recreated, those IPs change and the
+# generated config goes stale (the bouncer then silently fail-opens on every
+# request). Alert when the generated config no longer matches the live
+# containers. Fix: regenerate the config (make start) + restart traefik.
+# =============================================================================
+DYN_CONFIG_FILE="${WATCHDOG_DYN_CONFIG_FILE:-/traefik-dynamic-config/routers-generated.yaml}"
+
+if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
+    echo ""
+    echo "🔍 Checking pinned-IP drift (generated config vs live containers)..."
+
+    CS_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" --filter "label=com.docker.compose.service=crowdsec" 2>/dev/null | head -n 1)
+    RD_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" --filter "label=com.docker.compose.service=redis" 2>/dev/null | head -n 1)
+    LIVE_LAPI=$(docker inspect -f '{{(index .NetworkSettings.Networks "crowdsec").IPAddress}}' "$CS_ID" 2>/dev/null)
+    LIVE_REDIS=$(docker inspect -f '{{(index .NetworkSettings.Networks "anubis").IPAddress}}' "$RD_ID" 2>/dev/null)
+
+    # Pinned values from the generated config (first occurrence wins).
+    CFG_LAPI=$(grep -m1 'crowdsecLapiHost:' "$DYN_CONFIG_FILE" | sed 's/^.*crowdsecLapiHost: *//' | cut -d: -f1)
+    CFG_REDIS=$(grep -m1 'redisCacheHost:' "$DYN_CONFIG_FILE" | sed 's/^.*redisCacheHost: *//' | cut -d: -f1)
+
+    if [ -z "$CFG_LAPI" ] || [ -z "$CFG_REDIS" ]; then
+        echo "ℹ️  Drift check: bouncer not present in the generated config (CROWDSEC_BOUNCER_ENABLE=false) — nothing to compare."
+    elif [ -z "$LIVE_LAPI" ] || [ -z "$LIVE_REDIS" ]; then
+        echo "⚠️  Drift check: could not resolve live crowdsec/redis IPs — skipping."
+    elif [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
+        echo "🚨 Drift detected! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
+        send_telegram "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik."
+    else
+        echo "✅ Drift check: pinned IPs match the live containers (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)."
+    fi
+fi

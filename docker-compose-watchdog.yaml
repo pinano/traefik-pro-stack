@@ -19,6 +19,7 @@ services:
     # Note: Execution is now handled by crond via config/watchdog/entrypoint.sh
     volumes:
       - ./config/traefik/acme.json:/acme.json:ro
+      - ./config/traefik/dynamic-config:/traefik-dynamic-config:ro
       - ./config/watchdog/check-certs.sh:/check-certs.sh:ro
       - ./config/watchdog/check-dns.sh:/check-dns.sh:ro
       - ./config/watchdog/check-crowdsec.sh:/check-crowdsec.sh:ro
