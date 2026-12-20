@@ -291,7 +291,7 @@ Unlike the global proxy (read-only), the Dashboard needs limited write and inspe
 | Adding global Traefik config to compose labels | Edit `traefik.yaml.template` for static config |
 | Adding a `traefik.http.routers.*` label without `entrypoints=` | Always declare `entrypoints=websecure` (or `web`/`traefik`) — routers without explicit `entryPoints` bind to the unreachable loopback `disabled` sink |
 | Hardcoding compose file lists by hand | Use / update `compose-files.sh` |
-| Suggesting `CROWDSEC_ENABLE=false` as a permanent fix | Disables the firewall entirely. Only valid for temporary debugging. |
+| Suggesting `CROWDSEC_ENABLE=false` as a permanent fix | Disables the firewall entirely. Use `CROWDSEC_BOUNCER_ENABLE=false` instead (removes only the unstable in-traefik plugin; LAPI, UI and log ingestion keep running). |
 | Forgetting that `apache-host` requires Apache running | The TCP probe at startup determines inclusion |
 | Setting `TRAEFIK_HSTS_MAX_AGE` to a high value without testing HTTPS first | Always test with a low value (300) first |
 | Creating secrets manually and adding them to .env | Use `openssl rand -hex 32` and update via `make init` or `start.sh` auto-sync |
@@ -500,6 +500,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | `DOMAIN` | Breaks all dashboard URLs and watchdog alerts |
 | `TRAEFIK_ACME_ENV_TYPE` | Wrong type = staging certs in production (browser warnings) or production certs during testing (rate limit hits) |
 | `CROWDSEC_ENABLE` | `false` removes the firewall entirely — only valid for temporary debugging |
+| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (opt-in: its middleware instantiation can deadlock traefik's config switch, serving an empty config on all domains). LAPI, web UI and log ingestion keep running |
 | `CROWDSEC_APPSEC_ENABLE` | `false` disables the Layer-7 WAF; AppSec collections are not loaded |
 | `TRAEFIK_HSTS_MAX_AGE` | High value + no HTTPS = users blocked from the domain for up to 1 year |
 | `TRAEFIK_TIMEOUT_ACTIVE` | Too low = legitimate slow requests time out; too high = opens DoS vector |
