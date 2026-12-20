@@ -21,10 +21,9 @@ on_success: break
 # 7-day ban. This catches persistent attackers (e.g. SSH brute force) who keep
 # probing after initial bans.
 # NOTE: HTTP scenarios are explicitly excluded here so they can flow through to
-# the captcha_remediation profile (inserted dynamically by start.sh when captcha
-# keys are configured). Without this exclusion, repeat_offender evaluates before
-# captcha_remediation and HTTP repeat offenders are hard-banned, bypassing the
-# CAPTCHA challenge entirely.
+# the http_scenario_short_ban profile below. Without this exclusion,
+# repeat_offender evaluates first and HTTP repeat offenders are hard-banned
+# for 7 days, bypassing the short HTTP ban.
 
 name: repeat_offender
 filters:
@@ -32,4 +31,27 @@ filters:
 decisions:
  - type: ban
    duration: 168h  # 7 days
+on_success: break
+
+---
+
+# -----------------------------------------------------------------------------
+# Profile 2: HTTP Scenarios Short Ban (1 hour)
+# -----------------------------------------------------------------------------
+# HTTP-based attacks (probing, sensitive-files scanning, crawling, flood) get
+# a short ban instead of the 24h default: false positives recover quickly
+# while scanners are slowed down to bursts.
+# Replaces the former CAPTCHA remediation (captcha_remediation, 4h): with the
+# in-traefik bouncer plugin disabled (CROWDSEC_BOUNCER_ENABLE=false) there is
+# no HTTP component able to serve a CAPTCHA challenge, and the
+# crowdsec-firewall-bouncer only enforces 'ban' decisions.
+# NOTE: evaluation order matters — this profile must run after repeat_offender
+# and before aggressive_ban (appended last by the config generator).
+
+name: http_scenario_short_ban
+filters:
+ - Alert.Remediation == true && Alert.GetScope() == "Ip" && (Alert.GetScenario() contains "http" || Alert.GetScenario() contains "traefik-flood-429") && !(Alert.GetScenario() contains "appsec")
+decisions:
+ - type: ban
+   duration: 1h
 on_success: break
