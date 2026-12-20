@@ -114,3 +114,22 @@ cd ../traefik && bash scripts/ensure-networks.sh   # edge joins <project>_app
   app (or restore its compose) before rolling the edge back.
 - Per app: `git checkout` its compose + `docker compose up -d` restores the
   previous network layout in seconds; nothing else depends on it.
+
+## 6. Local development hosts
+
+The same upgrade applies to local dev hosts where CrowdSec and the heavy
+services are disabled (`CROWDSEC_ENABLE=false`,
+`CROWDSEC_BOUNCER_ENABLE=false`, `CROWDSEC_APPSEC_ENABLE=false`,
+`BACKREST_ENABLE=false`, `GRAFANA_ENABLED=false`, `WATCHDOG_ENABLE=false`,
+`PHPMYADMIN_ENABLE=false`, …). Differences:
+
+- Skip the bouncer-enablement step entirely: the generated config contains
+  no crowdsec middlewares and the audit skips the bouncer invariant
+  automatically (verified). The `crowdsec`/`anubis` networks are still
+  created and attached — harmless, just empty.
+- The per-app network migration (§3) is identical — it does not depend on
+  CrowdSec. Do it the same way.
+- `make canary` is production-only: it needs the live LAPI/AppSec/Redis and
+  aborts cleanly with "is the bouncer enabled?" when the bouncer is off.
+- `DB_BIND_IP=127.0.0.1` also applies locally: tunnels point at the host's
+  loopback.
