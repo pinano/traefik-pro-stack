@@ -225,6 +225,15 @@ Similarly, `config/crowdsec/profiles.yaml` is generated from `profiles-base.yaml
 
 Do not edit `acquis.yaml` or `profiles.yaml` directly — edit their respective `-base.yaml` files.
 
+#### Sidecar Log Ingestion (SFTP and friends)
+
+The CrowdSec docker datasource ingests containers from **any** project on the host through the read-only socket-proxy — services outside this stack are covered too. Two conventions make a new sidecar work out of the box:
+
+1. **Name the container with `sftp` in it** (e.g. `canigor-sftp`): acquisition matches `container_name_regexp: .*sftp.*`.
+2. **Emit logs to stdout** (`LOG_STDOUT=true` on LSIO images): the datasource reads the stdout stream; file-internal logs (the s6-log default) are invisible to it.
+
+Sidecar sshd lines are labeled `type: sshd` so the hub's `sshd-logs` parser handles the raw `sshd -e` format (no RFC3164 header). Verify a new sidecar with `cscli metrics | grep sftp` — lines parsed must equal lines read (private sources stay whitelisted by design).
+
 ### Security Model
 
 #### Middleware Chain Order
