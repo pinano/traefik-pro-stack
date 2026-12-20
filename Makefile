@@ -218,6 +218,10 @@ backup: ## Create a secure backup of configuration state (excludes heavy logs)
 restore: ## Restore configuration state from a backup tarball (usage: make restore file=...)
 	@./scripts/restore.sh $(file)
 
+.PHONY: restore-test
+restore-test: ## Verify a DB dump restores into a disposable MariaDB (sudo; usage: make restore-test [dump=<file>])
+	@sudo ./scripts/restore-test.sh $(if $(dump),/var/backups/incoming/$(dump),)
+
 ##@ Environment & Config
 
 ##@help init
