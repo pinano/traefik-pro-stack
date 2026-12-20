@@ -139,6 +139,24 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
         echo " up-to-date."
     fi
 
+    # Database protection: ensure the mysql collection (mysql-logs parser +
+    # mysql-bf bruteforce scenario) is present, so any database published
+    # beyond loopback (<project>-db:3306) is protected by the firewall
+    # bouncer. Install only when missing — the common boot adds no restarts.
+    if docker exec "$CROWDSEC_ID" cscli hub list -o raw 2>/dev/null | grep -q '^crowdsecurity/mysql,'; then
+        : # already installed
+    else
+        echo -n "   📦 Installing crowdsecurity/mysql collection (DB bruteforce protection)..."
+        if docker exec "$CROWDSEC_ID" cscli collections install crowdsecurity/mysql >/dev/null 2>&1; then
+            docker restart "$CROWDSEC_ID" >/dev/null 2>&1 || true
+            sleep 3
+            echo " done!"
+        else
+            echo ""
+            echo "   ⚠️ mysql collection install skipped (offline?) — exposed databases may lack bruteforce protection."
+        fi
+    fi
+
     # Re-register the Traefik Bouncer key on each start to ensure consistency.
     # Audit M1: rotate ONLY when the key actually changed. The old behaviour
     # (delete → add on every boot) left a window where LAPI had no bouncer at
