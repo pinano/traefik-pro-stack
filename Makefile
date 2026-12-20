@@ -179,6 +179,8 @@ upgrade-postgres: ## Upgrade PostgreSQL version (optional VERSION=..., else uses
 ## - Will NEVER pull untagged intermediate commits.
 ## - Interactively prompts you to rebuild and start the stack to apply changes.
 ## Usage: make update [version=vYYYY.MM.DD]
+## Scope: CODEBASE releases (git tags). To upgrade IMAGE versions (traefik,
+## crowdsec, ...) start with 'make check-updates' and the canary flow instead.
 
 .PHONY: update
 update: ## Fetch and safely upgrade the codebase (usage: make update [version=vX])
@@ -222,12 +224,25 @@ restore: ## Restore configuration state from a backup tarball (usage: make resto
 restore-test: ## Verify a DB dump restores into a disposable MariaDB (sudo; usage: make restore-test [dump=<file>])
 	@sudo ./scripts/restore-test.sh $(if $(dump),/var/backups/incoming/$(dump),)
 
+##@help canary
+## Crash-tests a traefik/plugin combination in a disposable edge before you
+## rely on it: same image and live-generated CrowdSec middleware as prod,
+## whoami backend, probes from an untrusted IP. Production is never touched.
+## Verification half of the mandatory upgrade workflow; full runbook:
+## docs/CANARY.md
+##   make check-updates                 # 1. discover newer image tags
+##   # 2. bump the tag in the compose file (or the plugin version)
+##   make canary && make canary-test    # 3. prove the combination is safe
+##   make canary-down                   # 4. clean up
+##   make restart traefik               # 5. only now deploy to production
+## NEVER bump + restart directly: a bad traefik/plugin combo deadlocks the
+## edge (yaegi) and 404s every domain (incidents 2026-12-19/20).
 .PHONY: canary canary-test canary-down
-canary: ## Build & start an isolated canary edge (same traefik image + live crowdsec middleware)
+canary: ## Upgrade flow: boot an isolated canary edge (prod image + live config; details: make canary help)
 	@./scripts/canary.sh up
-canary-test: ## Validate the canary edge (router 200 + AppSec 403 + captcha E2E + API state)
+canary-test: ## Upgrade flow: validate the canary edge (router 200 + AppSec 403 + captcha E2E + API state)
 	@./scripts/canary.sh test
-canary-down: ## Remove the canary edge
+canary-down: ## Upgrade flow: remove the canary edge
 	@./scripts/canary.sh down
 
 ##@ Environment & Config
@@ -609,8 +624,17 @@ certs-prune-force: ## Remove old/unused certificates from acme.json (Actual)
 ##@help check-updates
 ## Scans compose files and audits registries for newer Docker image tags.
 ## Filters tags matching the current tag's flavor (e.g. alpine, slim).
+## Read-only: it informs, it never pulls, restarts or touches production.
+## This is step 1 of the mandatory upgrade workflow (docs/CANARY.md):
+##   make check-updates                 # 1. discover newer image tags
+##   # 2. bump the tag in the compose file (or the plugin version)
+##   make canary && make canary-test    # 3. prove the combination is safe
+##   make canary-down                   # 4. clean up
+##   make restart traefik               # 5. only now deploy to production
+## Note: 'make update' upgrades the CODEBASE to a release tag; this command
+## is about IMAGE tags. New images always go through the canary first.
 .PHONY: check-updates
-check-updates: ## Check for Docker image updates
+check-updates: ## Upgrade flow step 1: scan registries for newer image tags (details: make check-updates help)
 	@$(PYTHON) scripts/check-image-updates.py
 
 
