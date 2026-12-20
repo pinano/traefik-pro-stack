@@ -98,7 +98,12 @@ def login():
             
             if next_url:
                 parsed = urlparse(next_url)
-                if parsed.scheme in ('', 'https', 'http') and not parsed.netloc and parsed.path.startswith('/'):
+                # Reject anything that is not a plain local path. Backslashes
+                # included: browsers normalize '\' to '/', so '/\evil.com'
+                # would turn into a protocol-relative redirect to evil.com
+                # despite passing the startswith('/') check.
+                if (parsed.scheme in ('', 'https', 'http') and not parsed.netloc
+                        and parsed.path.startswith('/') and '\\' not in next_url):
                     return redirect(next_url)
             
             return redirect(url_for('views.dashboard'))
