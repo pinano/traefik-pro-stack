@@ -199,6 +199,22 @@ update: ## Fetch and safely upgrade the codebase (usage: make update [version=vY
 rollback: ## Interactively list recent versions and rollback to a specific one
 	@./scripts/rollback.sh
 
+##@help check-updates
+## Scans compose files and audits registries for newer Docker image tags.
+## Filters tags matching the current tag's flavor (e.g. alpine, slim).
+## Read-only: it informs, it never pulls, restarts or touches production.
+## This is step 1 of the mandatory upgrade workflow (docs/CANARY.md):
+##   make check-updates                 # 1. discover newer image tags
+##   # 2. bump the tag in the compose file (or the plugin version)
+##   make canary && make canary-test    # 3. prove the combination is safe
+##   make canary-down                   # 4. clean up
+##   make restart traefik               # 5. only now deploy to production
+## Note: 'make update' upgrades the CODEBASE to a release tag; this command
+## is about IMAGE tags. New images always go through the canary first.
+.PHONY: check-updates
+check-updates: ## Upgrade flow step 1: scan registries for newer image tags (details: make check-updates help)
+	@$(PYTHON) scripts/check-image-updates.py
+
 ##@ Backup & Restore
 
 ##@help backup
@@ -630,25 +646,6 @@ certs-prune: ## Remove old/unused certificates from acme.json (Dry-run)
 .PHONY: certs-prune-force
 certs-prune-force: ## Remove old/unused certificates from acme.json (Actual)
 	@$(PYTHON) scripts/prune-certs.py --force $(ARGS)
-
-##@ Image Utilities
-
-##@help check-updates
-## Scans compose files and audits registries for newer Docker image tags.
-## Filters tags matching the current tag's flavor (e.g. alpine, slim).
-## Read-only: it informs, it never pulls, restarts or touches production.
-## This is step 1 of the mandatory upgrade workflow (docs/CANARY.md):
-##   make check-updates                 # 1. discover newer image tags
-##   # 2. bump the tag in the compose file (or the plugin version)
-##   make canary && make canary-test    # 3. prove the combination is safe
-##   make canary-down                   # 4. clean up
-##   make restart traefik               # 5. only now deploy to production
-## Note: 'make update' upgrades the CODEBASE to a release tag; this command
-## is about IMAGE tags. New images always go through the canary first.
-.PHONY: check-updates
-check-updates: ## Upgrade flow step 1: scan registries for newer image tags (details: make check-updates help)
-	@$(PYTHON) scripts/check-image-updates.py
-
 
 # =============================================================================
 # OPTIONAL INCLUDES
