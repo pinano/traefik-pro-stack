@@ -156,3 +156,16 @@ docker exec stack-crowdsec-1 cscli parsers list | grep -E 'custom'
 ```
 
 Fresh hosts cloning the repo never have this directory — nothing to do.
+
+## 8. If custom parsers vanish after a branch switch: recreate crowdsec
+
+Bind mounts pin the **inode** of the mounted directory at container creation.
+A `git checkout` / `reset --hard` that deletes and recreates
+`config/crowdsec/*` dirs (this rename included) leaves the container mounting
+the old, empty dirs — and `make start` will not recreate the container.
+
+```bash
+docker exec stack-crowdsec-1 cscli parsers list | grep custom   # empty? read on
+. scripts/compose-files.sh && docker compose -p stack --profile crowdsec $COMPOSE_FILES up -d --force-recreate crowdsec
+docker exec stack-crowdsec-1 cscli parsers list | grep custom   # both parsers back
+```

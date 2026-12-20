@@ -249,6 +249,16 @@ Two load-order gotchas learned the hard way:
 
 Steady state for a quiet database is `read > 0, parsed = 0` (startup lines don't parse; attack lines appear only under attack) — the audit accepts that for the db tier. Verify with `cscli metrics | grep 'docker:/.*-db'`.
 
+#### Git Branch Switches Orphan CrowdSec Bind Mounts
+
+Docker resolves bind-mount sources to an **inode** at container creation. Git operations that delete and recreate directories (`checkout`/`reset --hard` across a tree that moves `config/crowdsec/*` — e.g. the parser dir rename) leave the container mounting the **old, now-unlinked dirs**: it sees them empty, `cscli parsers list` shows no custom parsers, and `make start` does NOT fix it (compose config unchanged → container not recreated). Symptom check: compare `stat -c '%i'` of the host dir vs the same path inside the container — a mismatch confirms it.
+
+Fix (re-resolves every mount, acquis.yaml included):
+
+```bash
+. scripts/compose-files.sh && docker compose -p stack --profile crowdsec $COMPOSE_FILES up -d --force-recreate crowdsec
+```
+
 #### App Container Recreates and Edge Rediscovery
 
 Traefik's docker provider resolves each app's IP once (at provider start or on docker events). After recreating an app container, if the edge keeps serving 503s for that domain, force rediscovery with either:
