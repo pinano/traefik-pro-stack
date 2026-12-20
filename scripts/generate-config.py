@@ -456,7 +456,18 @@ def process_router(entry, http_section, domain_to_cert_def):
     
     mw_list.append('security-headers')
 
-    is_real_backend = not (service in ('noop', 'none', 'redirect', 'ping') or (not service and redirection))
+    # Redirect-only marker: 'redirect' is the canonical pseudo-service.
+    # 'noop'/'none'/'ping' are deprecated aliases kept for backward
+    # compatibility — they still bind to ping@internal, with a warning.
+    _REDIRECT_ONLY = (
+        service == 'redirect'
+        or (not service and redirection)
+        or service in ('noop', 'none', 'ping')
+    )
+    if service in ('noop', 'none', 'ping'):
+        print(f"    ♻️ Domain '{domain}': service '{service}' is deprecated — use 'redirect' instead.")
+
+    is_real_backend = not _REDIRECT_ONLY
     if is_real_backend:
         mw_list.append('error-pages')
 
@@ -495,7 +506,7 @@ def process_router(entry, http_section, domain_to_cert_def):
     if service == 'apache-host':
         mw_list.append('apache-forward-headers')
         target_service = APACHE_SVC_NAME
-    elif service in ('noop', 'none', 'redirect', 'ping') or (not service and redirection):
+    elif service == 'redirect' or (not service and redirection) or service in ('noop', 'none', 'ping'):
         target_service = "ping@internal"
     else:
         target_service = f"{service}@docker"

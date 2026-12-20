@@ -47,6 +47,8 @@ class TestDomainValidation:
         ({'domain': ''}, 'Domain is required'),
         ({'domain': '   '}, 'Domain is required'),
         ({'service_name': ''}, 'Service is required'),
+        ({'service_name': 'noop'}, 'Deprecated service'),
+        ({'service_name': 'ping'}, "Deprecated service 'ping'"),
         ({'domain': 'bad domain.com'}, 'Invalid domain format'),
         ({'domain': 'a.b'}, 'Invalid domain format'),
         ({'service_name': 'my service'}, 'Invalid service name'),
@@ -60,6 +62,10 @@ class TestDomainValidation:
         error = cm.get_domain_data_error(make_domain_entry(**overrides))
         assert error is not None
         assert fragment in error
+
+    def test_redirect_pseudo_service_is_valid(self):
+        assert cm.get_domain_data_error(make_domain_entry(service_name='redirect',
+                                                          redirection='www.example.com')) is None
 
     def test_validate_domain_data_matches_error_function(self):
         assert cm.validate_domain_data(make_domain_entry()) is True

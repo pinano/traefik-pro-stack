@@ -39,6 +39,8 @@ def get_domain_data_error(entry):
         return 'Domain is required.'
     if not service_name:
         return 'Service is required.'
+    if service_name in ('noop', 'none', 'ping'):
+        return f"Deprecated service '{service_name}'. Use 'redirect' for redirect-only domains."
     if not DOMAIN_PATTERN.match(domain):
         return f"Invalid domain format '{domain}'."
     if not SERVICE_PATTERN.match(service_name):

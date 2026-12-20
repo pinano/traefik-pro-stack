@@ -158,32 +158,67 @@ def test_generate_config_blocked_paths(tmp_path):
 
 def test_generate_config_redirection_middleware_order(tmp_path):
     """
-    Tests that redirect middleware is placed at index 0 and noop service maps to ping@internal.
+    Tests that redirect middleware is placed at index 0 and the canonical
+    'redirect' pseudo-service maps to ping@internal.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
-    
+
     domains_csv = tmp_path / 'domains.csv'
-    domains_csv.write_text("domain, redirection, docker_service, anubis_subdomain\nredir.example.com, target.example.com, noop, auth\n")
+    domains_csv.write_text("domain, redirection, docker_service, anubis_subdomain\nredir.example.com, target.example.com, redirect, auth\n")
 
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
-    
-    subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True)
-    
+
+    res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+
     routers_yaml = tmp_path / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml'
     with open(routers_yaml, 'r') as f:
         config = yaml.safe_load(f)
-        
+
     routers = config['http']['routers']
     assert 'router-redir-example-com' in routers
     mw_list = routers['router-redir-example-com']['middlewares']
-    
+
     # Redirection middleware must be first
     assert mw_list[0] == 'redirect-redir-example-com', f"Expected redirect middleware at index 0, got {mw_list}"
-    # Target service must be ping@internal for noop
+    # Target service must be ping@internal for the redirect-only marker
     assert routers['router-redir-example-com']['service'] == "ping@internal"
+    # The canonical marker must NOT trigger the deprecation warning
+    assert 'is deprecated' not in (res.stdout + res.stderr)
+
+
+def test_generate_config_deprecated_pseudo_services(tmp_path):
+    """
+    'noop'/'none'/'ping' are deprecated aliases of 'redirect': they still
+    bind to ping@internal (backward compatibility) but emit a deprecation
+    warning telling the operator to migrate.
+    """
+    (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+    (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+
+    domains_csv = tmp_path / 'domains.csv'
+    domains_csv.write_text(
+        "domain, redirection, docker_service, anubis_subdomain\n"
+        "a.example.com, target.example.com, noop, \n"
+        "b.example.com, target.example.com, ping, \n"
+    )
+
+    env = os.environ.copy()
+    env['CROWDSEC_LAPI_KEY'] = 'test-key'
+    env['REDIS_PASSWORD'] = 'test-pass'
+
+    res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+
+    with open(tmp_path / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml', 'r') as f:
+        config = yaml.safe_load(f)
+
+    routers = config['http']['routers']
+    assert routers['router-a-example-com']['service'] == "ping@internal"
+    assert routers['router-b-example-com']['service'] == "ping@internal"
+    out = res.stdout + res.stderr
+    assert out.count('is deprecated') == 2, f"expected 2 deprecation warnings, got: {out[-500:]}"
 
 
 def test_generate_config_trusted_proxies(tmp_path):
