@@ -81,3 +81,18 @@ Also verify: that no new `echo` in `scripts/init.d/` prints secret values; that 
 4. Diff the latest dated report (`docs/audits/`) against the current state: regressions and closed findings.
 5. Issue `docs/audits/YYYY-MM-DD-security-audit.md` with severities (critical/high/medium/low/informational) and a prioritized remediation plan.
 6. Do not tag a new release until critical/high findings are closed.
+
+## 9. Backup restore test
+
+A backup that has never been restored is only a promise. Run monthly (and
+after any Backrest / mysqldump change):
+
+```
+sudo make restore-test                                  # newest dump in /var/backups/incoming
+sudo make restore-test dump=airehogar-db_YYYYMMDD_HHMMSS.sql
+```
+
+Passes when the dump loads into a disposable MariaDB (same major version as
+production) and reports user databases, table counts and the biggest tables.
+Production is never touched: the container is removed on exit. Verified
+2026-12-20: airehogar dump → 78 tables / 215k rows restored in 5s.
