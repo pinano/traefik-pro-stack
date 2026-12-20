@@ -393,7 +393,7 @@ $ct"
         if [ -n "$bad_pub" ]; then
             if [ "$mysql_bf" != "enabled" ] || ! printf '%s' "$ct" | grep -qE "$acq_regexp"; then
                 db_bad=1
-                bad "$ct ($img) publishes ports beyond loopback without full CrowdSec protection (need .*-db acquisition block + mysql-bf scenario enabled):\n$bad_pub"
+                bad "$ct ($img) publishes ports beyond loopback without full CrowdSec protection (need the container_name_regexp acquisition block + mysql-bf scenario enabled):\n$bad_pub"
             else
                 db_exposed="$db_exposed
   $ct ($img): $(echo "$bad_pub" | tr '\n' ' ')"
