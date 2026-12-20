@@ -173,8 +173,9 @@ class TestGetExternalServices:
         monkeypatch.setattr(system_mod.subprocess, 'run', lambda *a, **kw: proc)
         services = system_mod.get_external_services()
         # Own project containers are excluded, foreign ones kept, sorted,
-        # apache-host first because the host probe matched.
-        assert services == ['apache-host', 'dashboard', 'legacy-nginx']
+        # apache-host first because the host probe matched. 'redirect' is
+        # always offered (canonical pseudo-service for redirect-only rows).
+        assert services == ['apache-host', 'dashboard', 'legacy-nginx', 'redirect']
 
     def test_docker_cli_failure_still_lists_dashboard(self, monkeypatch):
         monkeypatch.setattr(system_mod, 'is_apache_on_host', lambda: False)
@@ -183,7 +184,7 @@ class TestGetExternalServices:
         proc.stdout = ''
         proc.stderr = 'cannot connect'
         monkeypatch.setattr(system_mod.subprocess, 'run', lambda *a, **kw: proc)
-        assert system_mod.get_external_services() == ['dashboard']
+        assert system_mod.get_external_services() == ['dashboard', 'redirect']
 
     def test_docker_cli_missing(self, monkeypatch):
         monkeypatch.setattr(system_mod, 'is_apache_on_host', lambda: False)
@@ -191,7 +192,7 @@ class TestGetExternalServices:
         def boom(*a, **kw):
             raise FileNotFoundError('docker')
         monkeypatch.setattr(system_mod.subprocess, 'run', boom)
-        assert system_mod.get_external_services() == ['dashboard']
+        assert system_mod.get_external_services() == ['dashboard', 'redirect']
 
 
 class TestDockerApiConnection:

@@ -400,8 +400,13 @@ def get_external_services():
 
     if is_apache_on_host():
         services.append('apache-host')
-    
+
     services.append('dashboard')
+
+    # Canonical pseudo-service for redirect-only domains (no backend
+    # container). It must be offered here: the Domain Manager's
+    # validateServiceInput() clears any value not present in this list.
+    services.append('redirect')
     
     try:
         cmd = [
