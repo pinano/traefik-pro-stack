@@ -165,3 +165,50 @@ class TestDomainsPost:
     def test_requires_csrf_token(self, dashboard_client):
         resp = dashboard_client.post('/dm-api/domains', json=[_entry('app.example.com')])
         assert resp.status_code == 403
+
+
+class TestCheckDomainsBatch:
+    """DNS batch check: internal redirect targets are compared against this
+    host's IP; external targets must only resolve (no false mismatches)."""
+
+    def _post(self, client, csrf_header, entries, monkeypatch):
+        monkeypatch.setattr(api_mod, '_resolve_expected_ip', lambda: ('203.0.113.9', None))
+        monkeypatch.setattr(api_mod, 'get_external_services', lambda: ['redirect'])
+        fake_resolve = lambda t: ('203.0.113.9' if t.endswith('.pinano.org') or t == 'pinano.org'
+                                  else '93.184.216.34')
+        monkeypatch.setattr(api_mod, 'resolve_domain', fake_resolve)
+        return client.post('/dm-api/check-domains-batch', json=entries,
+                           headers=csrf_header)
+
+    def test_internal_redirect_compares_ip(self, dashboard_client, csrf_header, monkeypatch):
+        entries = [
+            {'domain': 'pinano.org', 'redirection': '', 'service_name': 'pinano-org-app',
+             'anubis_subdomain': '', 'rate': '', 'burst': '', 'concurrency': '', 'enabled': True},
+            {'domain': 'a.pinano.org', 'redirection': 'pinano.org',
+             'service_name': 'redirect', 'anubis_subdomain': '', 'rate': '', 'burst': '',
+             'concurrency': '', 'enabled': True},
+        ]
+        resp = self._post(dashboard_client, csrf_header, entries, monkeypatch)
+        result = resp.get_json()[1]
+        assert result['redirection']['status'] == 'match'
+        assert result['status'] == 'match'
+
+    def test_external_redirect_target_is_not_a_mismatch(self, dashboard_client, csrf_header, monkeypatch):
+        entries = [{'domain': 'b.pinano.org', 'redirection': 'external.example.com',
+                    'service_name': 'redirect', 'anubis_subdomain': '', 'enabled': True}]
+        resp = self._post(dashboard_client, csrf_header, entries, monkeypatch)
+        result = resp.get_json()[0]
+        assert result['redirection']['status'] == 'skipped'
+        assert result['status'] == 'match'
+
+    def test_unresolvable_external_target_still_fails(self, dashboard_client, csrf_header, monkeypatch):
+        monkeypatch.setattr(api_mod, '_resolve_expected_ip', lambda: ('203.0.113.9', None))
+        monkeypatch.setattr(api_mod, 'get_external_services', lambda: ['redirect'])
+        monkeypatch.setattr(api_mod, 'resolve_domain', lambda t: None)
+        entries = [{'domain': 'c.pinano.org', 'redirection': 'dead.example.com',
+                    'service_name': 'redirect', 'anubis_subdomain': '', 'enabled': True}]
+        resp = dashboard_client.post('/dm-api/check-domains-batch', json=entries,
+                                     headers=csrf_header)
+        result = resp.get_json()[0]
+        assert result['redirection']['status'] == 'error'
+        assert result['status'] == 'mismatch'
