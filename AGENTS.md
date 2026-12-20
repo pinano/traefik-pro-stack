@@ -304,6 +304,22 @@ The **UA Blacklist** is a separate high-priority router, not part of the middlew
 
 Unlike the global proxy (read-only), the Dashboard needs limited write and inspection operations to perform *soft restarts* (create containers, remove orphans, inspect images, run `docker exec` for SIGHUP, list project volumes for `docker compose up`). A **dedicated proxy** (`docker-socket-proxy-dashboard`) was added inside `docker-compose-dashboard.yaml` with the minimum required permissions (`POST=1`, `DELETE=1`, `EXEC=1`, `IMAGES=1`, `VOLUMES=1`), keeping dangerous operations blocked (`BUILD`, `SWARM`). The Dashboard no longer mounts the host Docker socket directly.
 
+#### Accepted Trade-offs: HSTS preload and TRUSTED_IPS
+
+Two audit WARNs are intentional design decisions, not oversights:
+
+- **HSTS preload is OFF** (`TRAEFIK_HSTS_PRELOAD=false`, default). The `security-headers`
+  middleware sends `Strict-Transport-Security: max-age=31536000; includeSubDomains`
+  without the `preload` flag. Registering domains at hstspreload.org is effectively
+  irreversible (removal takes months, and every future subdomain would need valid
+  HTTPS forever). If a host ever wants path B, set the flag to `true` in `.env`,
+  regenerate, and submit every domain — the audit then warns about the commitment.
+- **`TRAEFIK_TRUSTED_IPS` stays empty** on direct-exposure hosts. The edge terminates
+  client TCP directly, so Traefik uses the socket peer IP — the real client IP that
+  CrowdSec needs. Trusting a `X-Forwarded-For` source that isn't there would let any
+  client spoof it and poison IPS decisions. Only fill it when the host actually sits
+  behind a CDN/proxy, using that proxy's IPs.
+
 ---
 
 ## 5. Safe Change Guidelines

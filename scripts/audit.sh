@@ -90,7 +90,11 @@ case "${TRAEFIK_ACME_ENV_TYPE:-}" in
     *)          warn "TRAEFIK_ACME_ENV_TYPE not set" ;;
 esac
 if [ "${TRAEFIK_HSTS_MAX_AGE:-0}" -ge 31536000 ] 2>/dev/null; then
-    warn "HSTS is 1 year with preload. Ensure EVERY domain/subdomain in domains.csv is permanently HTTPS-only before this is used in production."
+    if [ "${TRAEFIK_HSTS_PRELOAD:-false}" = "true" ]; then
+        warn "HSTS is 1 year with preload. Ensure EVERY domain/subdomain in domains.csv is permanently HTTPS-only before this is used in production."
+    else
+        ok "HSTS is 1 year without preload (preload intentionally disabled: hstspreload.org registration is effectively irreversible)."
+    fi
 fi
 if [ -z "${TRAEFIK_TRUSTED_IPS:-}" ] && [ "${TRAEFIK_ACME_ENV_TYPE:-}" = "production" ]; then
     warn "TRAEFIK_TRUSTED_IPS empty in production: if this host sits behind a CDN/proxy, CrowdSec sees the CDN's IP, not the client's."
