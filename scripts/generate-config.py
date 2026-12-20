@@ -628,6 +628,7 @@ def generate_configs():
 
     raw_entries = []
     error_count = 0
+    seen_domains = set()
     stats = {'standard': 0, 'anubis': 0, 'apache': 0}
 
     # Robustly process INPUT_FILE using csv.reader directly on the file stream.
@@ -669,6 +670,14 @@ def generate_configs():
                     print(f"    ❌ Line {line_num}: Error - Service name '{service}' invalid. Use only a-z, 0-9 and hyphens.")
                     error_count += 1
                     continue
+
+                # Duplicate detection: later rows with the same domain
+                # (case-insensitive) silently replace the earlier entry's
+                # generated routers — almost always an unintended copy/paste.
+                domain_norm = domain.lower()
+                if domain_norm in seen_domains:
+                    print(f"    ⚠️ Line {line_num}: Duplicate domain '{domain}' — this row OVERWRITES the earlier one (last wins).")
+                seen_domains.add(domain_norm)
 
                 extra = {}
                 def get_int(idx):
