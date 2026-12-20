@@ -9,13 +9,13 @@ JUST_INITIALIZED=0
 
 # 1. Check if .env exists, if not, initialize
 if [ ! -f "$ENV_FILE" ]; then
-    echo "⚠️  $ENV_FILE not found. Running initialization..."
+    echo "   ⚠️  $ENV_FILE not found. Running initialization..."
     if [ -f "./scripts/initialize-env.sh" ]; then
         [ -w "./scripts/initialize-env.sh" ] && chmod +x ./scripts/initialize-env.sh
         ./scripts/initialize-env.sh
         JUST_INITIALIZED=1
     else
-        echo "❌ Error: initialize-env.sh not found. Please create $ENV_FILE manually."
+        echo "   ❌ Error: initialize-env.sh not found. Please create $ENV_FILE manually."
         exit 1
     fi
 fi
@@ -152,13 +152,13 @@ validate_env() {
 
     # 1. Check DOMAIN
     if [ -z "$DOMAIN" ]; then
-        echo "❌ Error: DOMAIN variable cannot be empty."
+        echo "   ❌ Error: DOMAIN variable cannot be empty."
         error_count=$((error_count + 1))
     fi
 
     # 2. Check TRAEFIK_ACME_ENV_TYPE
     if [[ ! "$TRAEFIK_ACME_ENV_TYPE" =~ ^(local|staging|production)$ ]]; then
-        echo "❌ Error: TRAEFIK_ACME_ENV_TYPE must be 'local', 'staging', or 'production'. Current: '$TRAEFIK_ACME_ENV_TYPE'"
+        echo "   ❌ Error: TRAEFIK_ACME_ENV_TYPE must be 'local', 'staging', or 'production'. Current: '$TRAEFIK_ACME_ENV_TYPE'"
         error_count=$((error_count + 1))
     fi
 
@@ -166,7 +166,7 @@ validate_env() {
     if [ "$TRAEFIK_ACME_ENV_TYPE" != "local" ]; then
         # Check for default or empty email
         if [[ "$TRAEFIK_ACME_EMAIL" == *"email@mydomain.com"* ]] || [[ "$TRAEFIK_ACME_EMAIL" == *"placeholder"* ]] || [ -z "$TRAEFIK_ACME_EMAIL" ]; then
-            echo "❌ Error: TRAEFIK_ACME_EMAIL is set to default or empty, but environment is '$TRAEFIK_ACME_ENV_TYPE'."
+            echo "   ❌ Error: TRAEFIK_ACME_EMAIL is set to default or empty, but environment is '$TRAEFIK_ACME_ENV_TYPE'."
             echo "   -> Please set a valid email in .env for Let's Encrypt notifications."
             error_count=$((error_count + 1))
         fi
@@ -180,7 +180,7 @@ validate_env() {
         local trivial_passwords=0
 
         if [ "$DASHBOARD_ADMIN_PASSWORD" = "password" ] || [ "$DASHBOARD_ADMIN_PASSWORD" = "admin" ]; then
-            echo "⚠️  Warning: DASHBOARD_ADMIN_PASSWORD is set to a trivial value."
+            echo "   ⚠️  Warning: DASHBOARD_ADMIN_PASSWORD is set to a trivial value."
             trivial_passwords=$((trivial_passwords + 1))
         fi
         if [ $trivial_passwords -gt 0 ]; then
@@ -195,7 +195,7 @@ validate_env() {
         echo "🛑 Validation failed with $error_count errors. Please fix your .env file."
         exit 1
     fi
-    echo "✅ Environment configuration valid."
+    echo "   ✅ Environment configuration valid."
 }
 
 # Run validation immediately in the parent shell to properly handle failures (exit codes).
