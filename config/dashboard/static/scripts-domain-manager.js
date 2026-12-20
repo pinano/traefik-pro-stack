@@ -1269,17 +1269,17 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderGlobalDropdown(filter = '') {
         if (!activeServiceInput) return;
 
-        const filtered = allServices.filter(s => s.toLowerCase().includes(filter.toLowerCase()));
-
-        // A row with a redirection target is redirect-only: no backend service
-        // applies, so the dropdown offers just the 'redirect' pseudo-service
-        // regardless of the typed filter.
+        // Redirection ⇄ service coupling: a row with a redirection target is
+        // redirect-only (the pseudo-service is the only choice, typed filter
+        // ignored); a row without one has a backend, so the pseudo-service is
+        // not offered at all.
         const row = activeServiceInput.closest('tr');
         const redirectionInput = row ? row.querySelector('input[data-key="redirection"]') : null;
         const isRedirectOnly = !!(redirectionInput && redirectionInput.value.trim() !== '');
-        if (isRedirectOnly) {
-            filtered.splice(0, filtered.length, ...SPECIAL_SERVICES);
-        }
+        const pool = isRedirectOnly
+            ? [...SPECIAL_SERVICES]
+            : allServices.filter(s => !SPECIAL_SERVICES.has(s.toLowerCase()));
+        const filtered = pool.filter(s => s.toLowerCase().includes(filter.toLowerCase()));
         globalDropdown.innerHTML = '';
 
         if (filtered.length === 0) {
