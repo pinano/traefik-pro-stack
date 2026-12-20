@@ -1,3 +1,16 @@
+## v2026.12.20 (2026-12-20)
+
+- feat(watchdog): auto-restart traefik on persistent unhealthy state (1d2fd80)
+- fix: derive pinned-IP container names from PROJECT_NAME (458ea73)
+- feat(crowdsec): re-enable bouncer plugin — one shared middleware + pinned IPs (c22c59d)
+- fix(crowdsec): replace unenforced CAPTCHA remediation with 1h HTTP ban (1763d8f)
+- docs: acme.json schema gotcha — Certificates is a sibling of Account (3201cb4)
+- feat: CROWDSEC_BOUNCER_ENABLE toggle — decouple unstable bouncer plugin from CrowdSec (fc21c4f)
+- fix: persist AppSec collections in CROWDSEC_COLLECTIONS template (3676bb2)
+- fix: unit test must not delete the live .anubis_available flag + Fase 1 docs (3f33a59)
+- feat: network segmentation (admin/observability/app networks) (8602d38)
+- docs: new-host replication runbook + DB_BIND_IP loopback guidance (this release)
+
 ## v2026.12.17 (2026-12-17)
 
 - refactor: redesign maintenance page template and styles (eb36f94)

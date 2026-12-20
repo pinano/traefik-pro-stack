@@ -65,6 +65,10 @@ The stack segments traffic by trust level. Each network is a blast-radius bounda
 
 Traefik attaches to the per-app networks at runtime via `scripts/ensure-networks.sh` (idempotent live connect) — the edge compose never lists app networks, so adding an app requires no changes to any versioned edge file.
 
+#### Host Port Publications (Databases)
+
+Each app project publishes its MariaDB on the host as `${DB_BIND_IP}:33${PROJECT_ID}`. The default is **`127.0.0.1` (loopback)**: reachable from the host itself (SSH tunnel for tools like Navicat) but unreachable from containers, so a compromised app cannot attack other projects' databases. Do not set `DB_BIND_IP` back to `172.17.0.1` (docker bridge gateway) — any container on the host could then reach every database, bypassing the per-app network isolation.
+
 ### Fail-Open: What Happens If Something Breaks?
 
 By design, the stack **never blocks legitimate traffic because of a failure**:
@@ -99,6 +103,8 @@ If `.env` does not exist, `make start` will automatically prompt for the environ
 > **Prerequisite (local only)**: local TLS certificates require [`mkcert`](https://github.com/FiloSottile/mkcert) on the host. If it is missing and no local certificates exist yet, startup aborts early with per-OS install instructions; `make init` warns about it at setup time.
 
 ### Production / Staging: In 3 Commands
+
+> Deploying to a **new host**? Follow [`docs/REPLICATE-NEW-HOST.md`](docs/REPLICATE-NEW-HOST.md) — the full checklist including the bouncer enablement flow.
 
 ```bash
 # 1. Initialize the environment (creates .venv, installs dependencies, generates .env)
