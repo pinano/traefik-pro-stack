@@ -1,6 +1,7 @@
 import sys
 import os
 import copy
+import subprocess
 
 # Check for virtual environment redirection if dependencies are missing
 try:
@@ -94,6 +95,29 @@ TRAEFIK_CERT_RESOLVER = '' if IS_LOCAL_DEV else (get_env_safe('TRAEFIK_CERT_RESO
 # =============================================================================
 # CAPTCHA REGISTRY LOAD
 # =============================================================================
+def resolve_docker_ip(container: str, network: str):
+    """Resolve a container's IP address on a docker network via the docker CLI.
+
+    The bouncer plugin runs interpreted by yaegi, and DNS resolution from the
+    interpreted redis client deadlocks at startup (blocked chan send — incident
+    2026-12-20, confirmed with goroutine dumps). Hostnames are therefore pinned
+    to the container's current IP at generation time; regenerate the config
+    after recreating the redis or crowdsec containers to refresh them.
+    """
+    try:
+        result = subprocess.run(
+            ['docker', 'inspect', container,
+             '--format',
+             '{{range $k, $v := .NetworkSettings.Networks}}'
+             '{{if eq $k "' + network + '"}}{{$v.IPAddress}}{{end}}{{end}}'],
+            capture_output=True, text=True, timeout=10,
+        )
+        ip = result.stdout.strip()
+        return ip or None
+    except Exception:
+        return None
+
+
 captcha_registry = {}
 if os.path.exists(CAPTCHA_KEYS_FILE):
     try:
@@ -393,11 +417,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         mw_list.append(redirect_mw_name)
 
     if CROWDSEC_BOUNCER_ENABLE:
-        if root in captcha_registry:
-            safe_root = sanitize_name(root)
-            mw_list.append(f"crowdsec-check-{safe_root}")
-        else:
-            mw_list.append('crowdsec-check')
+        mw_list.append('crowdsec-check')
     
     # Protecting against Slowloris ASAP
     mw_list.append('global-buffering')
@@ -504,10 +524,7 @@ def process_router(entry, http_section, domain_to_cert_def):
     # banned IPs cannot bypass the firewall by requesting static-looking URLs.
     assets_mw = []
     if CROWDSEC_BOUNCER_ENABLE:
-        if root in captcha_registry:
-            assets_mw.append(f"crowdsec-check-assets-{sanitize_name(root)}")
-        else:
-            assets_mw.append("crowdsec-check-assets")
+        assets_mw.append("crowdsec-check-assets")
     assets_mw += ["security-headers", "global-ratelimit-assets", "global-compress"]
 
     assets_router_name = f"static-assets-{safe_domain}"
@@ -554,10 +571,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         if redirection:
             fallback_mw.append(f"redirect-{safe_domain}")
         if CROWDSEC_BOUNCER_ENABLE:
-            if root in captcha_registry:
-                fallback_mw.append(f"crowdsec-check-{sanitize_name(root)}")
-            else:
-                fallback_mw.append('crowdsec-check')
+            fallback_mw.append('crowdsec-check')
         fallback_mw.append('security-headers')
         if 'rate' in extra or 'burst' in extra:
             fallback_mw.append(f"rl-{safe_domain}")
@@ -880,26 +894,40 @@ def generate_configs():
 
     # 1. CrowdSec API Check Plugin (The very first line of defense)
     if CROWDSEC_BOUNCER_ENABLE:
+        # Resolve container IPs at generation time (see resolve_docker_ip).
+        redis_ip = resolve_docker_ip('stack-redis-1', 'anubis')
+        lapi_ip = resolve_docker_ip('stack-crowdsec-1', 'crowdsec')
+        if not (redis_ip and lapi_ip):
+            print("    ⚠️ Could not resolve crowdsec/redis IPs; using hostnames (yaegi deadlock risk)")
+        redis_host = f"{redis_ip}:6379" if redis_ip else 'redis:6379'
+        lapi_host = f"{lapi_ip}:8080" if lapi_ip else 'crowdsec:8080'
+        appsec_host = f"{lapi_ip}:7422" if lapi_ip else 'crowdsec:7422'
+
         # Base config for any CrowdSec middleware
         base_crowdsec_config = {
             'enabled': True,
             'crowdsecLapiScheme': 'http',
-            'crowdsecLapiHost': 'crowdsec:8080',
+            'crowdsecLapiHost': lapi_host,
             'crowdsecLapiKey': CROWDSEC_LAPI_KEY,
             'crowdsecMode': 'stream',
             # AppSec (WAF) — controlled by CROWDSEC_APPSEC_ENABLE
             'crowdsecAppsecEnabled': CROWDSEC_APPSEC_ENABLE,
-            'crowdsecAppsecHost': 'crowdsec:7422',
+            'crowdsecAppsecHost': appsec_host,
             'crowdsecAppsecFailureBlock': False,
             'crowdsecAppsecUnreachableBlock': False,
             'updateIntervalSeconds': CS_UPDATE_INTERVAL,
+            # Cap per-request wait on LAPI/AppSec queries. With the default (10s),
+            # a CrowdSec outage makes every request stall up to 10s on the AppSec
+            # query before fail-open kicks in — under traffic that is an effective
+            # full-proxy freeze (incident 2026-12-19). 1s degrades gracefully.
+            'httpTimeoutSeconds': 1,
             # Fail-open behavior: never block traffic if LAPI or Redis are unreachable/down
             'updateMaxFailure': -1,
             'redisCacheUnreachableBlock': False,
             # Redis Caching (highly recommended for high traffic)
             # We use the existing Redis service (Valkey) as backend
             'redisCacheEnabled': True,
-            'redisCacheHost': 'redis:6379',
+            'redisCacheHost': redis_host,
             'redisCachePassword': REDIS_PASSWORD,
             'redisCacheDatabase': "0",
             'forwardedHeadersTrustedIPs': FORWARDED_TRUSTED_IPS,
@@ -911,10 +939,39 @@ def generate_configs():
             'crowdsecAppsecTrustedIPs': CLIENT_TRUSTED_IPS
         }
 
-        # Default middleware (No CAPTCHA keys, outright ban/block fallback)
+        # Single shared middleware for every router (main + assets + fallback).
+        # IMPORTANT: traefik instantiates the plugin once per middleware NAME,
+        # and concurrent instantiation of several crowdsec middlewares deadlocks
+        # inside yaegi (chan send during stream/redis init — incident of
+        # 2026-12-19/20, confirmed with goroutine dumps). Keep exactly ONE
+        # instance; per-domain captcha variants are collapsed into it (all
+        # domains currently share the same captcha keys).
+        captcha_config = {}
+        if captcha_registry:
+            first_dom, first_info = next(iter(captcha_registry.items()))
+            differing = [
+                dom for dom, info in captcha_registry.items()
+                if (info['provider'], info['site_key'], info['secret_key'])
+                != (first_info['provider'], first_info['site_key'], first_info['secret_key'])
+            ]
+            if differing:
+                print(
+                    f"    ⚠️ Multiple captcha key sets detected; using "
+                    f"{first_dom}'s keys for all domains (differing: {differing})"
+                )
+            captcha_config = {
+                'captchaProvider': first_info['provider'],
+                'captchaSiteKey': first_info['site_key'],
+                'captchaSecretKey': first_info['secret_key'],
+                'captchaGracePeriodSeconds': CROWDSEC_CAPTCHA_GRACE_PERIOD,
+                'captchaHTMLFilePath': '/captcha.html',
+            }
+
+        main_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+        main_crowdsec_config.update(captcha_config)
         traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
             'plugin': {
-                'crowdsec': copy.deepcopy(base_crowdsec_config)
+                'crowdsec': main_crowdsec_config
             }
         }
 
@@ -922,7 +979,10 @@ def generate_configs():
         # ban decisions (Redis/stream cached) but skips AppSec payload
         # inspection so asset serving stays cheap under high traffic.
         # Prevents banned IPs from bypassing the firewall via *.css/js/png URLs.
+        # Keeps CAPTCHA config so static files honor the solved CAPTCHA grace
+        # period in Redis instead of falling back to 403 Forbidden.
         assets_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+        assets_crowdsec_config.update(captcha_config)
         assets_crowdsec_config['crowdsecAppsecEnabled'] = False
         traefik_dynamic_conf['http']['middlewares']['crowdsec-check-assets'] = {
             'plugin': {
@@ -930,36 +990,10 @@ def generate_configs():
             }
         }
 
-        # Generate domain-specific middlewares with CAPTCHA keys
-        for root_dom, captcha_info in captcha_registry.items():
-            safe_root = sanitize_name(root_dom)
-            mw_name = f"crowdsec-check-{safe_root}"
-            
-            domain_config = copy.deepcopy(base_crowdsec_config)
-            domain_config.update({
-                'captchaProvider': captcha_info['provider'],
-                'captchaSiteKey': captcha_info['site_key'],
-                'captchaSecretKey': captcha_info['secret_key'],
-                'captchaGracePeriodSeconds': CROWDSEC_CAPTCHA_GRACE_PERIOD,
-                'captchaHTMLFilePath': '/captcha.html',
-            })
-            
-            traefik_dynamic_conf['http']['middlewares'][mw_name] = {
-                'plugin': {
-                    'crowdsec': domain_config
-                }
-            }
-
-            # Lightweight assets variant with CAPTCHA support (AppSec disabled)
-            # so static files honor the solved CAPTCHA grace period in Redis
-            # instead of falling back to 403 Forbidden.
-            assets_domain_config = copy.deepcopy(domain_config)
-            assets_domain_config['crowdsecAppsecEnabled'] = False
-            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check-assets-{safe_root}"] = {
-                'plugin': {
-                    'crowdsec': assets_domain_config
-                }
-            }
+        # NOTE: no per-domain crowdsec middlewares — they are collapsed into the
+        # single shared 'crowdsec-check' / 'crowdsec-check-assets' instances
+        # above to avoid the yaegi multi-instantiation deadlock. See the comment
+        # on the main middleware definition.
 
     # Blocked Paths Middleware (Conditional)
     if BLOCKED_PATHS:
