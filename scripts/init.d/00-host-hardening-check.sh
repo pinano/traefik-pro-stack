@@ -17,6 +17,7 @@
 #   5. Docker live-restore (containers survive daemon restarts)
 #   6. Docker socket post-restore handler (refreshes stale docker.sock mounts)
 #   7. vm.overcommit_memory (recommended for Redis/Valkey stability)
+#   8. Traefik net watcher (auto-attach to <project>_app networks)
 #
 # Skipped entirely when running inside a container, because we cannot
 # inspect or modify the host kernel from within a namespaced environment.
@@ -263,6 +264,21 @@ elif [ "$CSFWB_INSTALLED" = true ] && [ "$CSFWB_ACTIVE" = false ]; then
 else
     echo "   ✅ CrowdSec Firewall Bouncer is installed and active."
 fi
+fi
+
+# ---------------------------------------------------------------------------
+# 2b. Traefik net watcher (auto-attach to <project>_app networks)
+# ---------------------------------------------------------------------------
+# Keeps the edge joined to per-project networks as they appear, so new or
+# freshly migrated projects are routable with zero manual steps. Without it,
+# each new *_app network needs a 'make start' for the edge to join it.
+if systemctl is-active --quiet traefik-net-watcher 2>/dev/null; then
+    echo "   ✅ Traefik net watcher is active (auto-attach to *_app networks)."
+else
+    echo "   🟡 Traefik net watcher not active: new <project>_app networks need a"
+    echo "      'make start' for the edge to join them. Install the auto-attach with:"
+    echo "        sudo ./scripts/net-watcher-install.sh"
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 # ---------------------------------------------------------------------------

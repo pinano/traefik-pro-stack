@@ -276,6 +276,18 @@ make restart traefik
 
 This bites especially when an app *changes networks* (old schema → `<project>_app` migration): the provider processed the container before the edge was attached to the new network and will not re-scan on a live network attach alone.
 
+#### New <project>_app Networks and the Edge (net watcher)
+
+The edge only routes containers on networks it is attached to. `make start`
+attaches it to every existing `*_app` network (ensure-networks.sh), but a
+project started between two `make start` runs would stay unroutable. The
+host-level `traefik-net-watcher` systemd service closes that gap: it listens
+to docker events and joins any new `*_app` network the moment it is created
+(and re-syncs when the Traefik container is recreated, since its attachments
+die with it). Install per host with `sudo ./scripts/net-watcher-install.sh`
+(or `make net-watcher-install`); phase 0 of `make start` warns when it is not
+active. Logs: `make net-watcher-logs`.
+
 ### Security Model
 
 #### Middleware Chain Order
