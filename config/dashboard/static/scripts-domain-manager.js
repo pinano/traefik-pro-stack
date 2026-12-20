@@ -61,6 +61,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let allDomains = [];
     let pristineData = ''; // JSON string of domains as they exist on server
     let allServices = [];
+    // Canonical pseudo-services that configure the domain itself instead of
+    // pointing to a backend — pinned to the top of the dropdown and styled
+    // distinctly so they never blend into real services.
+    const SPECIAL_SERVICES = new Set(['redirect']);
     let currentSort = { column: '_root_domain', direction: 'asc' };
     let rowToDelete = null;
     let pendingAction = null; 
@@ -1246,11 +1250,35 @@ document.addEventListener('DOMContentLoaded', () => {
         if (highlightedServiceIndex >= filtered.length) highlightedServiceIndex = filtered.length - 1;
         if (highlightedServiceIndex < 0 && filtered.length > 0 && filter) highlightedServiceIndex = 0;
 
-        filtered.forEach((service, index) => {
+        // Special pseudo-services (e.g. 'redirect' — no backend) pinned to the
+        // top and styled distinctly, so they never blend into real services.
+        const specials = filtered.filter(s => SPECIAL_SERVICES.has(s.toLowerCase()));
+        const real = filtered.filter(s => !SPECIAL_SERVICES.has(s.toLowerCase()));
+        const ordered = [...specials, ...real];
+
+        ordered.forEach((service, index) => {
             const item = document.createElement('div');
+            const isSpecial = SPECIAL_SERVICES.has(service.toLowerCase());
             item.className = 'dropdown-item';
+            if (isSpecial) item.classList.add('special');
             if (index === highlightedServiceIndex) item.classList.add('selected');
-            item.textContent = service;
+
+            if (isSpecial) {
+                const icon = document.createElement('span');
+                icon.className = 'special-icon';
+                icon.textContent = '⤷';
+                item.appendChild(icon);
+                const label = document.createElement('span');
+                label.textContent = ` ${service}`;
+                item.appendChild(label);
+                const hint = document.createElement('span');
+                hint.className = 'special-hint';
+                hint.textContent = 'no backend';
+                item.appendChild(hint);
+            } else {
+                item.textContent = service;
+            }
+
             // Use mousedown to ensure it fires before blur
             item.addEventListener('mousedown', (e) => {
                 e.preventDefault(); // Prevent focus loss immediately
@@ -1269,6 +1297,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 activeServiceInput = null;
             });
             globalDropdown.appendChild(item);
+
+            if (isSpecial && index === specials.length - 1 && real.length > 0) {
+                const divider = document.createElement('div');
+                divider.className = 'dropdown-divider';
+                globalDropdown.appendChild(divider);
+            }
         });
 
         globalDropdown.classList.add('show');
