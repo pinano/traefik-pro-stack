@@ -154,7 +154,7 @@ make start
 | **Admin UI** | Dashboard (Flask) | `domains.csv` management + SSO provider |
 | **Security UI** | CrowdSec Web UI | Web interface for LAPI alerts and decisions |
 | **Docker Isolation** | Docker Socket Proxy | Docker API gateway with minimal privileges (HAProxy) |
-| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart |
+| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart. CrowdSec check also compares the bouncer's **pinned IPs** against the live crowdsec/redis containers and alerts on drift (stale config after a container recreate) |
 | **Backups** | Backrest (Restic + Rclone) | Encrypted, deduplicated backups to cloud storage |
 
 ### How Configuration Is Generated
