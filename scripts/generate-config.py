@@ -286,6 +286,9 @@ try:
     G_RATE_BURST = int(get_env_safe('TRAEFIK_GLOBAL_RATE_BURST', 120))
     G_CONCURRENCY = int(get_env_safe('TRAEFIK_GLOBAL_CONCURRENCY', 25))
     HSTS_SECONDS = int(get_env_safe('TRAEFIK_HSTS_MAX_AGE', 31536000))
+    # HSTS preload defaults OFF: adding domains to hstspreload.org is effectively
+    # irreversible (months to undo). Enable only after long-term HTTPS stability.
+    HSTS_PRELOAD = str(get_env_safe('TRAEFIK_HSTS_PRELOAD', 'false')).strip().lower() in ('1', 'true', 'yes')
     # Request/response body size limits to prevent disk exhaustion from oversized payloads
     MAX_REQ_BODY = int(get_env_safe('TRAEFIK_MAX_REQUEST_BODY_BYTES', 52428800))   # 50 MB
     MAX_RES_BODY = int(get_env_safe('TRAEFIK_MAX_RESPONSE_BODY_BYTES', 52428800))  # 50 MB
@@ -298,6 +301,7 @@ except ValueError:
     G_RATE_BURST = 120
     G_CONCURRENCY = 25
     HSTS_SECONDS = 31536000
+    HSTS_PRELOAD = False
     MAX_REQ_BODY = 52428800
     MAX_RES_BODY = 52428800
 
@@ -838,7 +842,7 @@ def generate_configs():
                         'browserXssFilter': True,
                         'contentTypeNosniff': True,
                         'stsIncludeSubdomains': True,
-                        'stsPreload': True,
+                        'stsPreload': HSTS_PRELOAD,
                         'stsSeconds': HSTS_SECONDS,
                         'customFrameOptionsValue': 'SAMEORIGIN' if not FRAME_ANCESTORS else '',
                         **(({'contentSecurityPolicy': f"frame-ancestors 'self' {FRAME_ANCESTORS.replace(',', ' ')}"}) if FRAME_ANCESTORS else {})
