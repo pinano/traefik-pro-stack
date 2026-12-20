@@ -1167,6 +1167,14 @@ textarea:focus-visible {
     overflow: hidden;
 }
 
+/* Service field locked by the redirection ⇄ service coupling */
+.data-input.service-locked {
+    background-color: var(--header-bg);
+    color: var(--warning-color);
+    font-weight: 600;
+    cursor: not-allowed;
+}
+
 .dropdown-menu::-webkit-scrollbar {
     width: 6px;
 }
