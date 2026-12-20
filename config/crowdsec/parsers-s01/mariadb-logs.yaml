@@ -7,8 +7,10 @@
 # fired. This parser fills that gap for <project>-db containers (acquired
 # with label type: mysql in acquis-base.yaml) and sets the same fields
 # (log_type/source_ip/user/StrTime) as the hub parser, so both coexist.
-# NOTE: this file is loaded TWICE by docker-compose-security.yaml (s01-parse
-# and s02-enrich) — re-applying the same statics is idempotent.
+# NOTE: this file MUST live in exactly one stage dir. It is mounted only at
+# /etc/crowdsec/parsers/s01-parse/custom; when the same parser name was also
+# visible in s02-enrich, CrowdSec deduplicated by name and the s01 instance
+# was shadowed, so MariaDB failed-login parsing never ran.
 # =============================================================================
 
 onsuccess: next_stage
