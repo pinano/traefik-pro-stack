@@ -259,6 +259,11 @@ Fix (re-resolves every mount, acquis.yaml included):
 . scripts/compose-files.sh && docker compose -p stack --profile crowdsec $COMPOSE_FILES up -d --force-recreate crowdsec
 ```
 
+Then run `make start`: the recreate also wipes the container layer where
+06-boot.sh installed the mysql collection, and without that boot pass every
+exposed DB fails the audit (`mysql-bf` reported as missing). The next boot
+detects it and logs `Installing crowdsecurity/mysql collection... done!`.
+
 #### App Container Recreates and Edge Rediscovery
 
 Traefik's docker provider resolves each app's IP once (at provider start or on docker events). After recreating an app container, if the edge keeps serving 503s for that domain, force rediscovery with either:
