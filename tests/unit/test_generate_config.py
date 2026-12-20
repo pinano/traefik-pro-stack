@@ -292,6 +292,7 @@ def test_generate_config_crowdsec_disabled(tmp_path):
 
     env = os.environ.copy()
     env['CROWDSEC_ENABLE'] = 'false'
+    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
     env['DOMAIN'] = 'example.com'
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
     env['REDIS_PASSWORD'] = 'test-pass'
@@ -315,6 +316,46 @@ def test_generate_config_crowdsec_disabled(tmp_path):
     # App router middleware list should not include any crowdsec middleware
     app_router_mw = routers['router-app-example-com']['middlewares']
     assert not any('crowdsec' in mw for mw in app_router_mw)
+
+
+def test_generate_config_bouncer_disabled_keeps_webui(tmp_path):
+    """
+    Regression test: CROWDSEC_BOUNCER_ENABLE=false must remove only the
+    in-process bouncer middlewares (their instantiation can deadlock
+    traefik's runtime-config switch), while CROWDSEC_ENABLE=true keeps the
+    SSO-protected crowdsec-web-ui router.
+    """
+    (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+    (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+
+    domains_csv = tmp_path / 'domains.csv'
+    domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+
+    env = os.environ.copy()
+    env['CROWDSEC_ENABLE'] = 'true'
+    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
+    env['CROWDSEC_LAPI_KEY'] = 'test-key'
+    env['DOMAIN'] = 'example.com'
+    env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
+    env['REDIS_PASSWORD'] = 'test-pass'
+
+    result = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert result.returncode == 0, f"Script failed: {result.stderr}"
+
+    routers_yaml = tmp_path / 'config' / 'traefik' / 'dynamic-config' / 'routers-generated.yaml'
+    with open(routers_yaml, 'r') as f:
+        config = yaml.safe_load(f)
+
+    routers = config.get('http', {}).get('routers', {})
+    middlewares = config.get('http', {}).get('middlewares', {})
+
+    # The web-ui router is a plain SSO proxy: it survives the bouncer toggle
+    assert 'crowdsec-web-ui' in routers
+
+    # No bouncer middleware definitions and no references in any router
+    assert not [m for m in middlewares if 'crowdsec' in m]
+    for router in routers.values():
+        assert not any('crowdsec' in mw for mw in (router.get('middlewares') or []))
 
 
 def test_generate_config_assets_crowdsec_enforcement(tmp_path):
@@ -367,6 +408,7 @@ def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
     env['CROWDSEC_ENABLE'] = 'false'
+    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
 
     subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True)
 
@@ -605,6 +647,7 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
         env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
         env['REDIS_PASSWORD'] = 'test-redis-pass'
         env['CROWDSEC_ENABLE'] = crowdsec_enable
+        env['CROWDSEC_BOUNCER_ENABLE'] = crowdsec_enable
         env['DOMAIN'] = 'example.com'
         env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
 

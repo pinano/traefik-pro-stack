@@ -296,6 +296,7 @@ Key variables that affect operation:
 | `TRAEFIK_ACME_ENV_TYPE` | `staging` | `staging` (test certs), `production` (real certs), `local` (self-signed) |
 | `TRAEFIK_ACME_EMAIL` | — | Let's Encrypt notification email |
 | `CROWDSEC_ENABLE` | `true` | Master switch for the firewall |
+| `CROWDSEC_BOUNCER_ENABLE` | `true` | In-traefik bouncer plugin. `false` = enforce only via LAPI/UI (plugin can deadlock traefik — keep `false` unless verified) |
 | `CROWDSEC_APPSEC_ENABLE` | `true` | Layer-7 WAF (payload inspection) |
 | `ANUBIS_DIFFICULTY` | `3` | PoW difficulty: 1-2 (instant), 3-4 (recommended), 5 (aggressive) |
 | `TRAEFIK_GLOBAL_RATE_AVG` | `60` | Requests/second per IP |
@@ -497,6 +498,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `ANUBIS_CPU_LIMIT` | Anubis | `0.10` | CPU limit per Anubis instance. |
 | `ANUBIS_MEM_LIMIT` | Anubis | `32M` | Memory limit per Anubis instance. |
 | `CROWDSEC_ENABLE` | CrowdSec | `true` | Master firewall switch. |
+| `CROWDSEC_BOUNCER_ENABLE` | CrowdSec | `true` | Traefik bouncer plugin toggle. `false` keeps LAPI/UI running without the in-traefik plugin (recommended: the plugin can deadlock traefik). |
 | `CROWDSEC_UPDATE_INTERVAL` | CrowdSec | `15` | LAPI decision refresh interval (seconds). |
 | `CROWDSEC_ENROLLMENT_KEY` | CrowdSec | — | CrowdSec Console enrollment key. |
 | `CROWDSEC_APPSEC_ENABLE` | CrowdSec | `true` | WAF payload inspector toggle. |

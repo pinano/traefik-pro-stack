@@ -76,6 +76,11 @@ def get_env_safe(key, default=None):
 CROWDSEC_LAPI_KEY = get_env_safe('CROWDSEC_LAPI_KEY')
 REDIS_PASSWORD = get_env_safe('REDIS_PASSWORD')
 CROWDSEC_ENABLE = get_env_safe('CROWDSEC_ENABLE', 'true').lower() == 'true'
+# Traefik bouncer plugin (in-process middleware). Kept separate from
+# CROWDSEC_ENABLE: instantiating the plugin inside traefik can deadlock the
+# runtime-config switch (edge ends up serving an empty config, all domains
+# 404) depending on LAPI/redis timing. Opt-in only.
+CROWDSEC_BOUNCER_ENABLE = get_env_safe('CROWDSEC_BOUNCER_ENABLE', 'true').lower() == 'true'
 CROWDSEC_APPSEC_ENABLE = get_env_safe('CROWDSEC_APPSEC_ENABLE', 'true').lower() == 'true'
 CROWDSEC_CAPTCHA_GRACE_PERIOD = int(get_env_safe('CROWDSEC_CAPTCHA_GRACE_PERIOD', 3600))
 GRAFANA_ENABLED = get_env_safe('GRAFANA_ENABLED', get_env_safe('GRAFANA_ENABLE', 'true')).lower() == 'true'
@@ -387,7 +392,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         }
         mw_list.append(redirect_mw_name)
 
-    if CROWDSEC_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLE:
         if root in captcha_registry:
             safe_root = sanitize_name(root)
             mw_list.append(f"crowdsec-check-{safe_root}")
@@ -498,7 +503,7 @@ def process_router(entry, http_section, domain_to_cert_def):
     # CrowdSec ban enforcement is still applied (lightweight, no AppSec) so
     # banned IPs cannot bypass the firewall by requesting static-looking URLs.
     assets_mw = []
-    if CROWDSEC_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLE:
         if root in captcha_registry:
             assets_mw.append(f"crowdsec-check-assets-{sanitize_name(root)}")
         else:
@@ -548,7 +553,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         fallback_mw = []
         if redirection:
             fallback_mw.append(f"redirect-{safe_domain}")
-        if CROWDSEC_ENABLE:
+        if CROWDSEC_BOUNCER_ENABLE:
             if root in captcha_registry:
                 fallback_mw.append(f"crowdsec-check-{sanitize_name(root)}")
             else:
@@ -874,7 +879,7 @@ def generate_configs():
 
 
     # 1. CrowdSec API Check Plugin (The very first line of defense)
-    if CROWDSEC_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLE:
         # Base config for any CrowdSec middleware
         base_crowdsec_config = {
             'enabled': True,
