@@ -103,6 +103,42 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
         echo " done!"
     fi
 
+    # =============================================================================
+    # PHASE 5: Refresh CrowdSec Hub (parsers, scenarios, collections)
+    # =============================================================================
+    # The hub lives in the persistent data volume; a host adopting the stack with
+    # an old volume would otherwise run stale parsers forever (e.g. traefik-logs
+    # without JSON access-log support: every edge line silently dropped as
+    # unparsed). Idempotent and fail-open: on hosts without egress to
+    # hub.crowdsec.net we warn and boot with the existing parsers. The container
+    # is restarted ONLY when the hub actually changed, so the common case adds
+    # ~2s to the boot.
+    echo -n "   📦 Refreshing CrowdSec hub (parsers & scenarios)..."
+    HUB_EXIT=0
+    HUB_OUTPUT=$(timeout 90 docker exec "$CROWDSEC_ID" sh -c 'cscli hub update && cscli hub upgrade' 2>&1) || HUB_EXIT=$?
+    if [ "$HUB_EXIT" -ne 0 ]; then
+        echo ""
+        echo "   ⚠️ Hub refresh skipped: $(echo "$HUB_OUTPUT" | head -n 1)"
+        echo "      Booting with existing parsers. Check egress to hub.crowdsec.net if this persists."
+    elif echo "$HUB_OUTPUT" | grep -qi 'installed'; then
+        echo " updated!"
+        echo -n "      ↻ Restarting CrowdSec to load the new hub items..."
+        docker restart "$CROWDSEC_ID" >/dev/null 2>&1 || true
+        timeout=60
+        while [ "$(docker inspect --format='{{.State.Health.Status}}' "$CROWDSEC_ID" 2>/dev/null)" != "healthy" ]; do
+            sleep 2
+            timeout=$((timeout - 2))
+            if [ $timeout -le 0 ]; then
+                echo ""
+                echo "   ⚠️ CrowdSec did not re-become healthy after the hub refresh — check 'docker logs stack-crowdsec-1'."
+                break
+            fi
+        done
+        if [ "$timeout" -gt 0 ]; then echo " ready!"; fi
+    else
+        echo " up-to-date."
+    fi
+
     # Re-register the Traefik Bouncer key on each start to ensure consistency.
     # Audit M1: rotate ONLY when the key actually changed. The old behaviour
     # (delete → add on every boot) left a window where LAPI had no bouncer at

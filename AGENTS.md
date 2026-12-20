@@ -210,7 +210,7 @@ The script starts in 6 sequential phases:
 2. **Credential sync**: Automatically generates `DASHBOARD_SECRET_KEY`, `CROWDSEC_DB_PASSWORD`, `CROWDSEC_WEB_UI_PASSWORD`, `REDIS_PASSWORD`, `ANUBIS_REDIS_PRIVATE_KEY`, `PROMETHEUS_REMOTE_WRITE_TOKEN` if missing. Detects admin password changes and regenerates bcrypt hashes.
 3. **Asset prep**: Copies Anubis `.dist` assets if no overrides exist. Generates `traefik-generated.yaml` from its template. Runs `generate-config.py` to produce all dynamic configuration.
 4. **Network + security prep**: Creates Docker networks (`traefik`, `admin`, `observability`, `socket-proxy`, `socket-proxy-dashboard`, `anubis`, `crowdsec`) and attaches Traefik to every `<project>_app` network found on the host (`ensure-networks.sh`, idempotent). Generates the CrowdSec IP whitelist. Probes Apache via TCP.
-5. **Security-first boot**: Starts Docker Socket Proxy, CrowdSec, PostgreSQL, and Redis first. Health check loop (60s timeout). Traefik does not start until CrowdSec is healthy. The bouncer key is registered/re-registered on every startup.
+5. **Security-first boot**: Starts Docker Socket Proxy, CrowdSec, PostgreSQL, and Redis first. Health check loop (60s timeout). Traefik does not start until CrowdSec is healthy. The bouncer key is registered/re-registered on every startup. The CrowdSec hub (parsers, scenarios, collections) is auto-refreshed on every boot — the container restarts only when the hub actually changed, which protects hosts adopting the stack with an old persistent volume from silently running stale parsers (e.g. `traefik-logs` without JSON access-log support).
 6. **Full stack start**: All remaining services are launched. `grafana-setup-telegram` is invoked automatically.
 
 **Key invariant**: the script is idempotent — running it multiple times against an already-running stack does minimal work and avoids container recreation.
@@ -547,6 +547,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Recurring restore test (`make restore-test`): restores a nightly dump into a disposable MariaDB and row-verifies it | ✅ Done | `scripts/restore-test.sh`, `docs/SECURITY-AUDIT-CHECKLIST.md` §9 |
 | Canary edge (`make canary`): disposable traefik+plugin clone validates upgrades with router/AppSec/CAPTCHA E2E checks from an untrusted source IP | ✅ Done | `scripts/canary.sh`, `docs/CANARY.md` |
 | Edge runtime invariants in the audit: port publications, exactly-2 bouncer middlewares, bouncers registered | ✅ Done | `scripts/audit.sh` §7 |
+| Auto-refresh CrowdSec hub on every boot (stale-parser protection for old data volumes; restart only when the hub changed, fail-open offline) | ✅ Done | `scripts/init.d/06-boot.sh` |
 
 ---
 
