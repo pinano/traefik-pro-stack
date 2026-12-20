@@ -74,13 +74,10 @@ if [ -n "${PROJECT_NAME:-}" ]; then
 fi
 if [ -z "$traefik_id" ]; then
     # Fallback: name match, excluding canary/test edges and compose-default
-    # orphans (traefik-traefik-N).
+    # orphans (traefik-traefik-N). awk instead of a shell loop: a one-line
+    # `case` inside $( ) breaks macOS's /bin/bash 3.2 (parse error on `;;`).
     traefik_id=$(docker ps --filter 'name=traefik' --format '{{.ID}} {{.Names}}' \
-        | while read -r _id _name; do
-              case "$_name" in canary-*|traefik-traefik-*) continue ;; esac
-              echo "$_id"
-              break
-          done | head -1)
+        | awk '$2 !~ /^(canary-|traefik-traefik-)/ {print $1; exit}')
 fi
 if [ -z "$traefik_id" ]; then
     exit 0
