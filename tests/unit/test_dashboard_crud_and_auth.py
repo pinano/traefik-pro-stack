@@ -310,3 +310,9 @@ def test_auth_csrf_login_required_and_open_redirect_protection(tmp_path):
     flask.request.form["next"] = "/whitelist"
     res_safe = auth_mod.login()
     assert res_safe == {"_redirect": "/whitelist"}
+
+    # Backslash trick: browsers normalize '\' to '/', so '/\evil.com' becomes
+    # a protocol-relative (off-site) redirect despite startswith('/').
+    flask.request.form["next"] = "/\\evil.com"
+    res_backslash = auth_mod.login()
+    assert res_backslash == {"_redirect": "/dashboard"}
