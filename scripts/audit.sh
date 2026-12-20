@@ -185,7 +185,11 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     nolimit=$(docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.Memory}}' | awk '$2==0{print $1}' | head -10)
     if [ -n "$nolimit" ]; then warn "Containers without memory limit: $nolimit"; else ok "All running containers have memory limits"; fi
 
-    post=$(docker inspect docker-socket-proxy --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^POST=' | head -1)
+    # Resolve the STACK's global socket-proxy via labels (the bare-named
+    # 'docker-socket-proxy' belongs to docker-controller-bot and legitimately
+    # has POST enabled — its job is managing containers).
+    stack_proxy=$(docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME:-stack}" --filter "label=com.docker.compose.service=docker-socket-proxy" 2>/dev/null | head -n 1)
+    post=$(docker inspect "$stack_proxy" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^POST=' | head -1)
     if [ "$post" = "POST=0" ] || [ -z "$post" ]; then ok "Global docker-socket-proxy is read-only"; else bad "docker-socket-proxy has POST enabled"; fi
 else
     info "Docker daemon not reachable — docker hardening checks skipped"
@@ -224,6 +228,58 @@ else
 fi
 if [ "${TRAEFIK_LOG_LEVEL:-INFO}" = "DEBUG" ]; then warn "TRAEFIK_LOG_LEVEL=DEBUG in production hurts latency and fills disks."; fi
 info "Access log buffer: ${TRAEFIK_ACCESS_LOG_BUFFER:-1000} lines (1000 recommended for production)"
+
+# -----------------------------------------------------------------------------
+section "7. EDGE RUNTIME INVARIANTS (requires running daemon)"
+# -----------------------------------------------------------------------------
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    # --- Port publications: only the edge may bind non-loopback addresses.
+    # Anything on 0.0.0.0 / 172.17.0.1 (docker bridge gateway) is reachable
+    # from every container and bypasses per-app network isolation
+    # (discovered 2026-12-20: MariaDB ports published on the bridge).
+    offenders=$(docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
+        | grep -E '(0\.0\.0\.0|172\.1[67]\.|::)' \
+        | grep -v 'traefik' \
+        | grep -Ev "^(${AUDIT_PORT_PUBLISH_ALLOWLIST:-minecraft})" || true)
+    if [ -n "$offenders" ]; then
+        bad "Non-loopback port publications outside the edge:\n$offenders"
+    else
+        ok "Only the edge (traefik) publishes non-loopback ports"
+    fi
+
+    # --- Bouncer middleware invariant: exactly 2 when enabled, none when not.
+    TRAEFIK_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+    if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env; then
+        api=$(docker run --rm --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
+        cs=$(echo "$api" | grep -o '"name":"crowdsec-check[^"]*"' | sort -u)
+        cs_count=$(echo "$cs" | wc -l)
+        if [ "$cs_count" -eq 2 ] \
+            && echo "$cs" | grep -q 'crowdsec-check@file' \
+            && echo "$cs" | grep -q 'crowdsec-check-assets@file'; then
+            ok "Bouncer middlewares: exactly crowdsec-check@file + crowdsec-check-assets@file"
+        else
+            bad "Bouncer middleware invariant broken — expected exactly 2, got: ${cs:-none}"
+        fi
+    elif [ -n "$TRAEFIK_CT" ]; then
+        warn "CROWDSEC_BOUNCER_ENABLE != true — skipping bouncer middleware invariant"
+    fi
+
+    # --- CrowdSec bouncers registered (presence check; watchdog checks staleness)
+    cs_container=$(docker ps --format '{{.Names}}' 2>/dev/null | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
+    if [ -n "$cs_container" ]; then
+        missing=""
+        for b in traefik-bouncer firewall-bouncer; do
+            docker exec "$cs_container" cscli bouncers list -o raw 2>/dev/null | grep -q "^$b" || missing="$missing $b"
+        done
+        if [ -z "$missing" ]; then
+            ok "CrowdSec bouncers registered: traefik-bouncer, firewall-bouncer"
+        else
+            bad "CrowdSec bouncers missing:$missing"
+        fi
+    fi
+else
+    info "Docker daemon not reachable — edge runtime invariants skipped"
+fi
 
 # -----------------------------------------------------------------------------
 echo ""
