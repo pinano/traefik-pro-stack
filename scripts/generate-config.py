@@ -1010,7 +1010,7 @@ def generate_configs():
         if len(_captcha_sets) > 1:
             print(
                 f"    ⚠️ {len(_captcha_sets)} distinct captcha key sets → "
-                f"{len(_captcha_sets) * 2 + 1} bouncer middlewares. Every extra "
+                f"{len(_captcha_sets) * 2 + 2} bouncer middlewares. Every extra "
                 f"concurrent plugin instance increases yaegi deadlock risk — "
                 f"prefer unifying the captcha keys per host."
             )
@@ -1066,13 +1066,22 @@ def generate_configs():
                     }
                 }
 
-            # When captcha sets use suffixed names, the unsuffixed
-            # 'crowdsec-check' is free to serve as the plain ban-only middleware
-            # for domains without captcha.
+            # When captcha sets use suffixed names, the unsuffixed pair is
+            # free to serve domains without captcha: 'crowdsec-check' as a
+            # plain ban-only middleware and 'crowdsec-check-assets' as its
+            # lightweight variant for the static-assets routers (both names
+            # are what captcha_mw_name() returns for the empty suffix).
             if len(_captcha_sets) > 1:
                 traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
                     'plugin': {
                         'crowdsec': copy.deepcopy(base_crowdsec_config)
+                    }
+                }
+                assets_only_config = copy.deepcopy(base_crowdsec_config)
+                assets_only_config['crowdsecAppsecEnabled'] = False
+                traefik_dynamic_conf['http']['middlewares']['crowdsec-check-assets'] = {
+                    'plugin': {
+                        'crowdsec': assets_only_config
                     }
                 }
 
