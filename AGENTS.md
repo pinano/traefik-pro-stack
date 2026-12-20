@@ -177,7 +177,7 @@ If you need to add a middleware, router, or service that does not come from `dom
 - **Docker labels** on the relevant container, or
 - **New logic in `generate-config.py`**.
 
-**Note on redirects**: For redirect-only domains with no backend container, use `noop`, `redirect`, `ping` (or leave blank with redirect) in `domains.csv`. `generate-config.py` automatically binds the router to `ping@internal`, avoiding missing container warnings in Traefik and Watchdog.
+**Note on redirects**: For redirect-only domains with no backend container, use `redirect` as the service in `domains.csv` — the one canonical marker. Blank service + redirection is still accepted when hand-editing the CSV; `noop`, `none` and `ping` are deprecated aliases: the generator still binds them to `ping@internal` (with a deprecation warning) but the Dashboard rejects them. Either way the router targets `ping@internal`, avoiding missing container warnings in Traefik and Watchdog.
 
 **Do not create static YAML files in `dynamic-config/` by hand** — they will be overwritten or conflict on the next `make start`.
 

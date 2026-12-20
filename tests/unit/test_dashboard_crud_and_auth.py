@@ -186,7 +186,7 @@ def test_csv_manager_domains_and_captchas_roundtrip(tmp_path):
         {
             "domain": "paused.example.com",
             "redirection": "https://app.example.com",
-            "service_name": "noop",
+            "service_name": "redirect",
             "anubis_subdomain": "",
             "rate": "",
             "burst": "",
