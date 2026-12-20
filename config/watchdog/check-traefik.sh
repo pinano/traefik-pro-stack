@@ -44,6 +44,61 @@ ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
     }
 fi
 
+# =============================================================================
+# Auto-restart on persistent unhealthy state
+# If the traefik container healthcheck reports "unhealthy" for
+# WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD consecutive checks, restart it.
+# Rate-limited to one automatic restart per hour; if it stays unhealthy after
+# a recent restart, escalates with a human-intervention alert instead.
+# The docker socket is mounted ro, but socket API calls (docker restart) are
+# still permitted — same mechanism check-crowdsec.sh already uses.
+# =============================================================================
+PROJECT_NAME="${PROJECT_NAME:-stack}"
+UNHEALTHY_THRESHOLD="${WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD:-3}"
+RESTART_COOLDOWN="${WATCHDOG_TRAEFIK_RESTART_COOLDOWN:-3600}"
+COUNT_FILE=/tmp/traefik_unhealthy_count
+RESTART_FILE=/tmp/traefik_last_restart
+RECOVERED_FILE=/tmp/traefik_autorestarted
+ESCALATED_FILE=/tmp/traefik_escalated
+
+CONTAINER_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+
+if [ -z "$CONTAINER_ID" ]; then
+    echo "⚠️  Traefik container not found (project=$PROJECT_NAME) — skipping health auto-restart."
+else
+    HEALTH=$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER_ID" 2>/dev/null)
+
+    if [ "$HEALTH" = "healthy" ]; then
+        rm -f "$COUNT_FILE" "$ESCALATED_FILE"
+        # Notify recovery once after an automatic restart did its job
+        if [ -f "$RECOVERED_FILE" ]; then
+            rm -f "$RECOVERED_FILE"
+            send_telegram "✅ Traefik se ha <b>recuperado</b> tras el reinicio automático. Todo en orden."
+        fi
+    else
+        COUNT=$(($(cat "$COUNT_FILE" 2>/dev/null) + 1))
+        echo "$COUNT" > "$COUNT_FILE"
+        LAST_RESTART=$(cat "$RESTART_FILE" 2>/dev/null || echo 0)
+        NOW=$(date +%s)
+
+        if [ "$COUNT" -ge "$UNHEALTHY_THRESHOLD" ]; then
+            if [ $((NOW - LAST_RESTART)) -ge "$RESTART_COOLDOWN" ]; then
+                echo "🔄 Traefik unhealthy x$COUNT — restarting automatically..."
+                docker restart "$CONTAINER_ID" >/dev/null 2>&1
+                echo "$NOW" > "$RESTART_FILE"
+                touch "$RECOVERED_FILE"
+                rm -f "$COUNT_FILE"
+                send_telegram "🔄 Traefik llevaba <b>$COUNT chequeos</b> seguidos en estado <b>unhealthy</b> — ejecutado <b>reinicio automático</b>. Vigilando la recuperación..."
+            elif [ ! -f "$ESCALATED_FILE" ]; then
+                touch "$ESCALATED_FILE"
+                send_telegram "🚨 Traefik fue reiniciado automáticamente hace menos de 1h y <b>sigue unhealthy</b>. 👉 <b>Intervención manual necesaria</b>: revisa <code>docker logs</code> del contenedor traefik."
+            fi
+        else
+            echo "⏳ Traefik unhealthy ($COUNT/$UNHEALTHY_THRESHOLD chequeos) — esperando antes de reiniciar."
+        fi
+    fi
+fi
+
 # Fetch rawdata from Traefik API (internal port 8080) with retries
 # During startup, Traefik might take a short while to initialize the API provider.
 TRAEFIK_API_URL="http://traefik:8080/api/rawdata"
