@@ -69,7 +69,7 @@ if [ -z "$traefik_id" ]; then
 fi
 
 attached=$(docker inspect "$traefik_id" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
-for net in traefik socket-proxy anubis admin observability \
+for net in traefik socket-proxy anubis crowdsec admin observability \
            $(docker network ls --format '{{.Name}}' | grep -E '_app$'); do
     case " $attached " in
         *" $net "*)
