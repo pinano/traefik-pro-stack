@@ -324,6 +324,22 @@ make upgrade-postgres [VERSION=...]  # PostgreSQL upgrade (no arg: migrates to t
 make help             # Full list of commands
 ```
 
+### Diagnosing `acme.json` (schema gotcha)
+
+In Traefik v3 the store schema is `{"le": {"Account": {...}, "Certificates": [...]}}` —
+`Certificates` is a **sibling** of `Account`, not a child. Parsing
+`le.Account.Certificates` always yields 0 and leads to the false conclusion
+that certificates are missing (they would then look "re-requested on every
+boot"). Count them via `le.Certificates`.
+
+Also: a timestamped `acme.json.<timestamp>.bak` is created by the dashboard
+certificate-prune feature (`config/dashboard/utils/cert_prune.py`) when
+domains are removed — a routine, correct operation, not a sign of corruption.
+
+If HTTPS fails with instant SSL errors but `acme.json` holds valid certs, check
+whether the runtime config was actually applied (empty runtime config publishes
+no certificates to the TLS manager) — see the CrowdSec bouncer toggle above.
+
 ### Upgrading PostgreSQL (CrowdSec DB)
 
 The PostgreSQL data directory (`./data/crowdsec/postgres`) is **incompatible between major versions** — never just bump the image tag on a major jump (the container will crash-loop over the rejected data dir).
