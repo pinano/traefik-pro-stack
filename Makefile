@@ -140,6 +140,8 @@ help: ## Show this help message
 	@echo "Usage: make [target] [service]"
 	@echo "For detailed help on any command, run: make <target> help (e.g., make start help)"
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2 } /^##@ / { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+	@echo ""
+	@echo "🔄 Updating image versions? Mandatory flow (yaegi deadlock guard): make check-updates help"
 
 help-%:
 	@awk -v target=$* ' \
@@ -183,7 +185,7 @@ upgrade-postgres: ## Upgrade PostgreSQL version (optional VERSION=..., else uses
 ## crowdsec, ...) start with 'make check-updates' and the canary flow instead.
 
 .PHONY: update
-update: ## Fetch and safely upgrade the codebase (usage: make update [version=vX])
+update: ## Fetch and safely upgrade the codebase (usage: make update [version=vYYYY.MM.DD])
 	@./scripts/update.sh $(version)
 
 ##@help rollback
@@ -220,6 +222,16 @@ backup: ## Create a secure backup of configuration state (excludes heavy logs)
 restore: ## Restore configuration state from a backup tarball (usage: make restore file=...)
 	@./scripts/restore.sh $(file)
 
+##@help restore-test
+## Proves that your DB dumps actually restore — a backup never test-restored
+## is a hope, not a backup.
+## - Spins up a disposable MariaDB (same major version as prod) on an
+##   isolated network, loads the dump, counts DBs/tables, cleans up.
+## - Production is never touched; the container is labeled
+##   DCB-Notifications=none so the Telegram bot stays silent.
+## - Without arguments it tests the newest *.sql in /var/backups/incoming/.
+## - Requires sudo (reads root-owned backup files).
+## Usage: make restore-test [dump=<filename>]
 .PHONY: restore-test
 restore-test: ## Verify a DB dump restores into a disposable MariaDB (sudo; usage: make restore-test [dump=<file>])
 	@sudo ./scripts/restore-test.sh $(if $(dump),/var/backups/incoming/$(dump),)
