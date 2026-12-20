@@ -258,6 +258,45 @@ class TestTraefikContainerInfo:
                             lambda timeout=None: None)
         assert system_mod._traefik_container_info() == (None, False)
 
+    def test_label_filter_targets_compose_project(self, docker_api, monkeypatch):
+        """With PROJECT_NAME set, discovery uses the compose label filter and
+        returns the production edge without falling back to the name scan."""
+        monkeypatch.setenv('PROJECT_NAME', 'stack')
+        api = docker_api['install']([(200, json.dumps(
+            [{'Names': ['/stack-traefik-1'], 'Image': 'traefik:v3.5',
+              'Id': 'cid-prod', 'State': 'running'}]).encode())])
+        assert system_mod._traefik_container_info() == ('cid-prod', True)
+        assert len(api.requests) == 1
+        method, path = api.requests[0]
+        assert (method, '/containers/json?filters=' in path) == ('GET', True)
+        assert 'com.docker.compose.project%3Dstack' in path
+        assert 'com.docker.compose.service%3Dtraefik' in path
+
+    def test_fallback_skips_canary_edge(self, docker_api, monkeypatch):
+        """The name/image fallback must not pick the canary edge — the API
+        lists newest-first, so a canary up would otherwise receive the
+        app-network connects and cert-prune restarts."""
+        monkeypatch.delenv('PROJECT_NAME', raising=False)
+        containers = [
+            {'Names': ['/canary-traefik'], 'Image': 'traefik:v3.6',
+             'Id': 'cid-canary', 'State': 'running'},
+            {'Names': ['/stack-traefik-1'], 'Image': 'traefik:v3.5',
+             'Id': 'cid-prod', 'State': 'running'},
+        ]
+        docker_api['install']([(200, json.dumps(containers).encode())])
+        assert system_mod._traefik_container_info() == ('cid-prod', True)
+
+    def test_fallback_skips_compose_default_orphans(self, docker_api, monkeypatch):
+        monkeypatch.delenv('PROJECT_NAME', raising=False)
+        containers = [
+            {'Names': ['/traefik-traefik-1'], 'Image': 'traefik:v3.6',
+             'Id': 'cid-orphan', 'State': 'running'},
+            {'Names': ['/stack-traefik-1'], 'Image': 'traefik:v3.5',
+             'Id': 'cid-prod', 'State': 'running'},
+        ]
+        docker_api['install']([(200, json.dumps(containers).encode())])
+        assert system_mod._traefik_container_info() == ('cid-prod', True)
+
     def test_is_traefik_running_delegates(self, docker_api):
         docker_api['install']([(200, json.dumps(DOCKER_CONTAINERS).encode())])
         assert system_mod.is_traefik_running() is True

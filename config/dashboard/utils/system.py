@@ -9,7 +9,7 @@ import datetime
 import requests
 import ssl
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 from config import BASE_DIR, ENV, TRAEFIK_ACME_ENV_TYPE, ACME_FILE, read_dotenv
 
 log = logging.getLogger(__name__)
@@ -448,13 +448,35 @@ def _docker_api_connection(timeout=None):
 
 
 def _traefik_container_info():
-    """Returns (container_id, is_running) for the Traefik container, or
-    (None, False) when Docker is unreachable or Traefik is not found.
+    """Returns (container_id, is_running) for the production Traefik edge,
+    or (None, False) when Docker is unreachable or Traefik is not found.
+
+    Prefers the compose-labeled container (exact project + service). A bare
+    substring match on image/name also hits the canary edge (canary-traefik)
+    and stray compose-default recreations (traefik-traefik-N) — and the API
+    lists newest-first, so the wrong pick would silently receive the
+    app-network connects and cert-prune restarts.
     """
     conn = _docker_api_connection(timeout=3)
     if conn is None:
         return None, False
     try:
+        project = os.environ.get('PROJECT_NAME', '')
+        if project:
+            filters = json.dumps({"label": [
+                f"com.docker.compose.project={project}",
+                "com.docker.compose.service=traefik",
+            ]})
+            conn.request('GET', f'/containers/json?filters={quote(filters, safe="")}')
+            res = conn.getresponse()
+            body = res.read()
+            if res.status == 200:
+                containers = json.loads(body.decode('utf-8'))
+                if containers:
+                    c = containers[0]
+                    return (c.get('Id') or ''), c.get('State', '') == 'running'
+            res = None  # fall through to the name-based fallback
+
         conn.request('GET', '/containers/json')
         res = conn.getresponse()
         if res.status != 200:
@@ -462,6 +484,8 @@ def _traefik_container_info():
         containers = json.loads(res.read().decode('utf-8'))
         for c in containers:
             names = [n.lstrip('/') for n in c.get('Names', [])]
+            if any(n.startswith('canary-') or n.startswith('traefik-traefik-') for n in names):
+                continue
             image = c.get('Image', '').lower()
             if 'traefik' in image or any('traefik' in n for n in names):
                 return (c.get('Id') or names[0]), c.get('State', '') == 'running'
