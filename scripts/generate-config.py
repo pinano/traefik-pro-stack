@@ -895,8 +895,10 @@ def generate_configs():
     # 1. CrowdSec API Check Plugin (The very first line of defense)
     if CROWDSEC_BOUNCER_ENABLE:
         # Resolve container IPs at generation time (see resolve_docker_ip).
-        redis_ip = resolve_docker_ip('stack-redis-1', 'anubis')
-        lapi_ip = resolve_docker_ip('stack-crowdsec-1', 'crowdsec')
+        # Container names derive from PROJECT_NAME (compose project prefix).
+        project = get_env_safe('PROJECT_NAME', 'stack')
+        redis_ip = resolve_docker_ip(f'{project}-redis-1', 'anubis')
+        lapi_ip = resolve_docker_ip(f'{project}-crowdsec-1', 'crowdsec')
         if not (redis_ip and lapi_ip):
             print("    ⚠️ Could not resolve crowdsec/redis IPs; using hostnames (yaegi deadlock risk)")
         redis_host = f"{redis_ip}:6379" if redis_ip else 'redis:6379'
