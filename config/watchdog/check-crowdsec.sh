@@ -244,11 +244,20 @@ if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
     printf '%b\n' "${GREEN}✅ CrowdSec AppSec WAF is healthy${NC}"
 fi
 
-# Check registered bouncers
+# Check registered bouncers.
+# CROWDSEC_BOUNCER_ENABLE=false is a supported configuration (the in-traefik
+# plugin can deadlock under yaegi): skip bouncer self-heal/registration and
+# staleness alerts entirely — otherwise the watchdog re-registers a bouncer
+# that will never connect and pages hourly with false "stale bouncer" alerts.
+BOUNCER_CHECK=1
+if [ "${CROWDSEC_BOUNCER_ENABLE:-true}" = "false" ]; then
+    BOUNCER_CHECK=0
+    echo "ℹ️  Bouncer plugin disabled (CROWDSEC_BOUNCER_ENABLE=false) — skipping bouncer self-heal/staleness checks."
+fi
 BOUNCERS=$(docker exec "$CROWDSEC_CONTAINER" cscli bouncers list -o json 2>/dev/null)
 BOUNCER_COUNT=$(echo "$BOUNCERS" | jq 'length' 2>/dev/null || echo "0")
 
-if [ -n "$CROWDSEC_LAPI_KEY" ]; then
+if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$CROWDSEC_LAPI_KEY" ]; then
     # Test API key validity
     HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Api-Key: $CROWDSEC_LAPI_KEY" http://crowdsec:8080/v1/decisions/stream?startup=true)
     
@@ -278,7 +287,9 @@ if [ -n "$CROWDSEC_LAPI_KEY" ]; then
     fi
 fi
 
-if [ "$BOUNCER_COUNT" = "0" ] || [ -z "$BOUNCER_COUNT" ]; then
+if [ "$BOUNCER_CHECK" = "0" ]; then
+    : # bouncer intentionally disabled — no "no bouncers registered" alert
+elif [ "$BOUNCER_COUNT" = "0" ] || [ -z "$BOUNCER_COUNT" ]; then
     printf '%b\n' "${YELLOW}⚠️ No bouncers registered with CrowdSec${NC}"
     send_telegram "No bouncers are registered with CrowdSec!%0A%0A👉 <b>Action Required:</b> Register the Traefik bouncer to enable protection. If they should be registered, try restarting the container (e.g., <code>make restart crowdsec</code>)."
 else
@@ -397,7 +408,7 @@ else
         fi
     done
 
-    if [ -n "$STALE_ALERTS" ]; then
+    if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$STALE_ALERTS" ]; then
         send_telegram "Some bouncers appear to be stale:%0A%0A${STALE_ALERTS}%0A👉 <b>Action Required:</b> Access the host to check CrowdSec log/status. If the issue persists, try restarting it (e.g., <code>make restart crowdsec</code>)."
     fi
 
