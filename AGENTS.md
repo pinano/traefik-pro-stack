@@ -50,15 +50,20 @@ Internet → [Layer 1: Traefik + CrowdSec] → [Layer 2: Anubis PoW] → [Layer 
 
 ### Networks and Isolation
 
-The stack uses 5 Docker networks to isolate services by risk level:
+The stack segments traffic by trust level. Each network is a blast-radius boundary:
 
 | Network | Who's on it | What it does |
 |---------|------------|-------------|
-| **`traefik`** | Traefik, Dashboard, Grafana, Prometheus, Loki, CrowdSec, etc. | Public network where routed traffic flows. |
+| **`traefik`** | Traefik, Dashboard, CrowdSec, error-pages, watchdog | Edge plane: only what must be reachable by the public router. |
+| **`admin`** | Dozzle, phpMyAdmin, FileBrowser, Backrest, Grafana, CrowdSec Web UI | Privileged panels — removed from the public edge plane. |
+| **`observability`** | Prometheus, Loki, Alloy, exporters | Telemetry plane. |
 | **`socket-proxy`** | Docker Proxy (read-only) | Isolates the Docker socket. Traefik, CrowdSec, Alloy, and Dozzle talk to Docker only through this filter. |
 | **`socket-proxy-dashboard`** | Docker Proxy (Dashboard — read/write subset) | Isolates the Dashboard's Docker socket access. Only the Dashboard can reach this proxy for soft-restart operations. |
-| **`anubis-backend`** | Anubis + Redis/Valkey | Isolated. Anubis can talk to Redis, but not to the Internet. |
-| **`crowdsec-backend`** | CrowdSec + PostgreSQL | Isolated. The firewall database never touches the public network. |
+| **`anubis`** | Anubis + Redis/Valkey | Isolated. Anubis can talk to Redis, but not to the Internet. |
+| **`crowdsec`** | CrowdSec + PostgreSQL | Isolated. The firewall database never touches the public network. |
+| **`<project>_app`** | One network per app project | Private per-app network; Traefik joins each one so apps never share a network between themselves. |
+
+Traefik attaches to the per-app networks at runtime via `scripts/ensure-networks.sh` (idempotent live connect) — the edge compose never lists app networks, so adding an app requires no changes to any versioned edge file.
 
 ### Fail-Open: What Happens If Something Breaks?
 
@@ -197,7 +202,7 @@ The script starts in 6 sequential phases:
 1. **Env sync**: Merges the structure of `.env.dist` with the existing `.env`; backs up `.env` to `.env.bak`. Never destructive.
 2. **Credential sync**: Automatically generates `DASHBOARD_SECRET_KEY`, `CROWDSEC_DB_PASSWORD`, `CROWDSEC_WEB_UI_PASSWORD`, `REDIS_PASSWORD`, `ANUBIS_REDIS_PRIVATE_KEY`, `PROMETHEUS_REMOTE_WRITE_TOKEN` if missing. Detects admin password changes and regenerates bcrypt hashes.
 3. **Asset prep**: Copies Anubis `.dist` assets if no overrides exist. Generates `traefik-generated.yaml` from its template. Runs `generate-config.py` to produce all dynamic configuration.
-4. **Network + security prep**: Creates Docker networks (`traefik`, `socket-proxy`, `socket-proxy-dashboard`, `anubis-backend`, `crowdsec-backend`). Generates the CrowdSec IP whitelist. Probes Apache via TCP.
+4. **Network + security prep**: Creates Docker networks (`traefik`, `admin`, `observability`, `socket-proxy`, `socket-proxy-dashboard`, `anubis`, `crowdsec`) and attaches Traefik to every `<project>_app` network found on the host (`ensure-networks.sh`, idempotent). Generates the CrowdSec IP whitelist. Probes Apache via TCP.
 5. **Security-first boot**: Starts Docker Socket Proxy, CrowdSec, PostgreSQL, and Redis first. Health check loop (60s timeout). Traefik does not start until CrowdSec is healthy. The bouncer key is registered/re-registered on every startup.
 6. **Full stack start**: All remaining services are launched. `grafana-setup-telegram` is invoked automatically.
 
@@ -241,12 +246,14 @@ The **UA Blacklist** is a separate high-priority router, not part of the middlew
 
 #### Network Isolation
 
-Five Docker networks:
-- **`traefik`** (external, bridged): All services that need Traefik to route to them.
+- **`traefik`** (external, bridged): Edge plane — Traefik, Dashboard, CrowdSec, error-pages, watchdog.
+- **`admin`** (external, bridged): Privileged panels (Dozzle, phpMyAdmin, FileBrowser, Backrest, Grafana, CrowdSec Web UI). Not internal: phpMyAdmin reaches the published MariaDB ports on the docker bridge gateway (172.17.0.1).
+- **`observability`** (external, bridged): Telemetry — Prometheus, Loki, Alloy, exporters.
 - **`socket-proxy`** (internal, no egress): Isolated proxy providing read-only access to the Docker Engine API (`tcp://docker-socket-proxy:2375`) for Traefik, CrowdSec, Alloy, and Dozzle.
 - **`socket-proxy-dashboard`** (internal, no egress): Dedicated proxy for the Dashboard with limited write permissions (`POST=1`, `DELETE=1`, `EXEC=1`). Only the Dashboard can reach this proxy for soft-restart operations.
-- **`anubis-backend`** (internal, no egress): Redis and Anubis only. Anubis can talk to Redis but cannot make outbound connections to the Internet.
-- **`crowdsec-backend`** (internal, no egress): CrowdSec and PostgreSQL (`crowdsec-db`) only. Completely isolates the IPS database from web-exposed containers.
+- **`anubis`** (internal, no egress): Redis and Anubis only. Anubis can talk to Redis but cannot make outbound connections to the Internet.
+- **`crowdsec`** (internal, no egress): CrowdSec and PostgreSQL (`crowdsec-db`) only. Completely isolates the IPS database from web-exposed containers.
+- **`<project>_app`** (per project): Private network declared by each app's own compose via the `app` key. Traefik joins every `*_app` network at runtime (see `scripts/ensure-networks.sh`); apps never share a network between themselves.
 
 #### Docker Socket Proxy (Dashboard)
 
@@ -480,6 +487,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Restart mutex lockfile in `/run/lock` + distinguishable exit code 75 | ✅ Done | `scripts/restart-internal.sh` |
 | Boot-time permission policy (exec bits on bind-mounted scripts, secret-file modes, Prometheus data dir owned by `HOST_UID`) | ✅ Done | `scripts/init.d/04-permissions.sh`, `scripts/init.d/04-assets.sh` |
 | Auto-generated `@docker` routers isolated from public entryPoints (`asDefault` loopback sink, unmatchable `defaultRule`, `websecure` default TLS) | ✅ Done | `traefik.yaml.template`, `scripts/audit.sh`, `test_traefik_static_hardening.py` |
+| Network segmentation: `admin`/`observability`/`<project>_app` planes; panels and telemetry off the edge network; Traefik auto-attach via `ensure-networks.sh` + dashboard apply-flow sync | ✅ Done | `docker-compose-*.yaml`, `scripts/ensure-networks.sh`, `config/dashboard/utils/system.py` |
 
 ---
 
