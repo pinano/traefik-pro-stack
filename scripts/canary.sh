@@ -1,0 +1,209 @@
+#!/bin/bash
+# =============================================================================
+# canary.sh — isolated mini-edge to validate traefik/plugin upgrades safely.
+# =============================================================================
+# Spins up a disposable traefik (same image as prod) with the SAME crowdsec
+# middleware definition currently running in production (extracted from the
+# generated config), pointed at a whoami backend on its own network and ports.
+#
+#   ./scripts/canary.sh up      build & start the canary edge
+#   ./scripts/canary.sh test    validate: router 200 + AppSec 403 + captcha E2E
+#   ./scripts/canary.sh down    remove everything
+#
+# Probes run from a container pinned to 203.0.113.7 on a dedicated canary-ext
+# network (203.0.113.0/24, TEST-NET-3). A curl from the host itself would be
+# useless: its source lands in clientTrustedIPs private ranges and the bouncer
+# skips every check (verified: the plugin ignores client-supplied X-Forwarded-For).
+#
+# Why: the CrowdSec bouncer runs interpreted by yaegi and can deadlock the
+# whole edge on bad version combinations (incidents 2026-12-19/20). Never
+# upgrade traefik or the plugin directly in production — canary first.
+# =============================================================================
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+CANARY_DIR=/tmp/traefik-canary
+NET=canary-net
+# Untrusted source network for probes: TEST-NET-3, outside clientTrustedIPs.
+EXTNET=canary-ext
+EXT_TRAEFIK_IP=203.0.113.2
+EXT_PROBE_IP=203.0.113.7
+CT=canary-traefik
+PROBE=canary-probe
+WHOAMI=canary-whoami
+HTTP_PORT=8081
+API_PORT=8082
+
+PY=.venv/bin/python
+[ -x "$PY" ] || PY=python3
+
+die() { echo "❌ $1"; exit 1; }
+
+cmd_down() {
+    docker rm -f "$CT" "$WHOAMI" "$PROBE" >/dev/null 2>&1
+    docker network rm "$NET" "$EXTNET" >/dev/null 2>&1
+    rm -rf "$CANARY_DIR"
+    echo "🧹 Canary removed."
+}
+
+cmd_up() {
+    command -v docker >/dev/null 2>&1 || die "docker not found"
+    [ -f config/traefik/dynamic-config/routers-generated.yaml ] || die "generated config not found — run make start first"
+    [ -f config/traefik/traefik-generated.yaml ] || die "static config not found"
+
+    rm -rf "$CANARY_DIR" 2>/dev/null || sudo -n rm -rf "$CANARY_DIR" 2>/dev/null
+    mkdir -p "$CANARY_DIR"
+
+    # 1. Prod image tag (true version parity)
+    PROD_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+    [ -n "$PROD_CT" ] || die "prod traefik container not running"
+    IMAGE=$(docker inspect "$PROD_CT" --format '{{.Config.Image}}')
+    echo "🐧 Canary image: $IMAGE (same as prod)"
+
+    # 2. Extract the live crowdsec middleware + plugin version from prod config
+    "$PY" - "$CANARY_DIR" <<'EOF' || die "config extraction failed (is the bouncer enabled?)"
+import os, sys, yaml
+outdir = sys.argv[1]
+with open('config/traefik/dynamic-config/routers-generated.yaml') as f:
+    dyn = yaml.safe_load(f)
+mw = (dyn.get('http', {}) or {}).get('middlewares', {}).get('crowdsec-check')
+if not mw:
+    sys.exit(2)
+with open('config/traefik/traefik-generated.yaml') as f:
+    st = yaml.safe_load(f)
+plugin = (st.get('experimental', {}) or {}).get('plugins', {}).get('crowdsec')
+if not plugin:
+    sys.exit(3)
+canary_dyn = {'http': {
+    'routers': {
+        'canary': {
+            'rule': 'PathPrefix(`/`)',
+            'entryPoints': ['web'],
+            'service': 'whoami',
+            'middlewares': ['crowdsec-check'],
+        },
+        # The API is not auto-exposed (insecure defaults to false): route it
+        # explicitly so the test can inspect the runtime middleware state.
+        'canary-api': {
+            'rule': 'PathPrefix(`/api`)',
+            'entryPoints': ['canaryapi'],
+            'service': 'api@internal',
+        },
+    },
+    'services': {'whoami': {'loadBalancer': {'servers': [{'url': 'http://canary-whoami:80'}]}}},
+    'middlewares': {'crowdsec-check': mw},
+}}
+canary_st = {
+    'entryPoints': {'web': {'address': ':80'}, 'canaryapi': {'address': ':8080'}},
+    'api': {},
+    'log': {'level': 'WARN'},
+    'providers': {'file': {'directory': '/etc/traefik/dynamic'}},
+    'experimental': {'plugins': {'crowdsec': plugin}},
+}
+with open(os.path.join(outdir, 'dynamic.yaml'), 'w') as f:
+    yaml.safe_dump(canary_dyn, f, sort_keys=False)
+with open(os.path.join(outdir, 'static.yaml'), 'w') as f:
+    yaml.safe_dump(canary_st, f, sort_keys=False)
+print("🔧 Canary config written (middleware + plugin version extracted from prod)")
+EOF
+
+    # 3. Clean leftover containers/network (keep CANARY_DIR — configs already
+    # written), then build
+    docker rm -f "$CT" "$WHOAMI" "$PROBE" >/dev/null 2>&1
+    docker network rm "$NET" "$EXTNET" >/dev/null 2>&1
+    docker network create "$NET" >/dev/null 2>&1
+    docker network create --subnet 203.0.113.0/24 "$EXTNET" >/dev/null 2>&1
+    docker run -d --rm --name "$WHOAMI" --network "$NET" traefik/whoami >/dev/null || die "whoami failed to start"
+    docker run -d --name "$CT" \
+        --network "$NET" \
+        -p "$HTTP_PORT":80 -p "$API_PORT":8080 \
+        -v "$CANARY_DIR/static.yaml":/etc/traefik/traefik.yaml:ro \
+        -v "$CANARY_DIR/dynamic.yaml":/etc/traefik/dynamic/dynamic.yaml:ro \
+        -v "$PWD/config/traefik/captcha.html":/captcha.html:ro \
+        "$IMAGE" >/dev/null || die "canary traefik failed to start"
+
+    # Join the isolated networks so the pinned LAPI/Redis IPs are reachable,
+    # plus the untrusted source network the probes will come from
+    for net in crowdsec anubis; do
+        docker network connect "$net" "$CT" >/dev/null 2>&1
+    done
+    docker network connect --ip "$EXT_TRAEFIK_IP" "$EXTNET" "$CT" >/dev/null 2>&1
+
+    echo "✅ Canary up: http://127.0.0.1:$HTTP_PORT (Host: canary.local) — API: :$API_PORT"
+    echo "   Validate with: ./scripts/canary.sh test"
+}
+
+cmd_test() {
+    # All probes run inside a container pinned to 203.0.113.7 (TEST-NET-3) on
+    # canary-ext: a genuinely untrusted source IP, exactly like a real client.
+    # (The plugin ignores client-supplied X-Forwarded-For, so a host curl would
+    # be seen as the gateway IP — trusted — and skip every check.)
+    TARGET="http://$EXT_TRAEFIK_IP"
+    docker run -d --rm --name "$PROBE" --network "$EXTNET" --ip "$EXT_PROBE_IP" \
+        --entrypoint sleep curlimages/curl:latest 300 >/dev/null \
+        || die "probe container failed to start"
+
+    probe_code() {
+        docker exec "$PROBE" curl -s -m 10 -o /dev/null -w '%{http_code}' "$@"
+    }
+
+    echo "⏳ Waiting for the canary edge to come up..."
+    CODE=""
+    for _ in $(seq 1 30); do
+        CODE=$(probe_code "$TARGET/")
+        [ "$CODE" = "200" ] && break
+        sleep 2
+    done
+    if [ "$CODE" = "200" ]; then
+        echo "✅ Router + bouncer + LAPI + Redis: 200 (untrusted source IP evaluated)"
+    else
+        echo "🚨 Router did not come up (last code: ${CODE:-none}). Logs:"
+        docker logs "$CT" 2>&1 | tail -10
+        docker rm -f "$PROBE" >/dev/null 2>&1
+        exit 1
+    fi
+
+    APPSEC=$(probe_code "$TARGET/.env")
+    if [ "$APPSEC" = "403" ]; then
+        echo "✅ AppSec probe: 403 on /.env (WAF rules evaluated for the untrusted IP)"
+    else
+        echo "🚨 AppSec probe returned $APPSEC (expected 403)"
+        docker rm -f "$PROBE" >/dev/null 2>&1
+        exit 1
+    fi
+
+    echo "⏳ CAPTCHA E2E: adding captcha decision for $EXT_PROBE_IP..."
+    CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
+    docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test >/dev/null 2>&1
+    sleep 20   # bouncer stream refresh runs every updateIntervalSeconds (15s)
+    CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 "$TARGET/" 2>/dev/null)
+    docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" -t captcha >/dev/null 2>&1
+    if echo "$CAPTCHA" | grep -qi 'cf-turnstile\|Security Check'; then
+        echo "✅ CAPTCHA E2E: Security Check page served for the captcha decision"
+    else
+        echo "🚨 CAPTCHA E2E: expected the Security Check page — got:"
+        echo "$CAPTCHA" | head -3
+        docker rm -f "$PROBE" >/dev/null 2>&1
+        exit 1
+    fi
+
+    API_MW=$(curl -s -m 5 "http://127.0.0.1:$API_PORT/api/http/middlewares" 2>/dev/null | grep -o 'crowdsec-check@file' | head -1)
+    if [ -n "$API_MW" ]; then
+        echo "✅ API state: crowdsec-check@file instantiated without errors"
+    else
+        echo "🚨 API state: crowdsec middleware not instantiated"
+        docker rm -f "$PROBE" >/dev/null 2>&1
+        exit 1
+    fi
+
+    docker rm -f "$PROBE" >/dev/null 2>&1
+    echo ""
+    echo "🏁 CANARY PASSED — the traefik/plugin combination is safe to deploy."
+}
+
+case "${1:-}" in
+    up)    cmd_up ;;
+    test)  cmd_test ;;
+    down)  cmd_down ;;
+    *)     echo "Usage: $0 up|test|down"; exit 1 ;;
+esac

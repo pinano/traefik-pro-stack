@@ -1,5 +1,10 @@
 ## v2026.12.20 (2026-12-20)
 
+- fix(edge): declare the crowdsec network for the edge traefik (compose + ensure-networks) — a recreation silently detached it and the WAF fail-opened for an hour (incident 2026-12-20)
+- feat(watchdog): alert when traefik loses the crowdsec/anubis network attachments or pinned IPs drift
+- feat(canary): disposable mini-edge (`make canary`) validating traefik/plugin upgrades E2E — router, AppSec 403, CAPTCHA remediation and runtime middleware state, probed from an untrusted source IP (docs/CANARY.md)
+- feat(audit): edge runtime invariants — port publications, exactly-2 bouncer middlewares, registered bouncers (13c755c)
+- feat(backup): restore test (`make restore-test`) — proves nightly dumps restore into a disposable MariaDB (d9e4272)
 - feat(watchdog): auto-restart traefik on persistent unhealthy state (1d2fd80)
 - fix: derive pinned-IP container names from PROJECT_NAME (458ea73)
 - feat(crowdsec): re-enable bouncer plugin — one shared middleware + pinned IPs (c22c59d)

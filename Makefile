@@ -222,6 +222,14 @@ restore: ## Restore configuration state from a backup tarball (usage: make resto
 restore-test: ## Verify a DB dump restores into a disposable MariaDB (sudo; usage: make restore-test [dump=<file>])
 	@sudo ./scripts/restore-test.sh $(if $(dump),/var/backups/incoming/$(dump),)
 
+.PHONY: canary canary-test canary-down
+canary: ## Build & start an isolated canary edge (same traefik image + live crowdsec middleware)
+	@./scripts/canary.sh up
+canary-test: ## Validate the canary edge (router 200 + AppSec 403 + captcha E2E + API state)
+	@./scripts/canary.sh test
+canary-down: ## Remove the canary edge
+	@./scripts/canary.sh down
+
 ##@ Environment & Config
 
 ##@help init
