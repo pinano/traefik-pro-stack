@@ -234,6 +234,18 @@ The CrowdSec docker datasource ingests containers from **any** project on the ho
 
 Sidecar sshd lines are labeled `type: sshd` so the hub's `sshd-logs` parser handles the raw `sshd -e` format (no RFC3164 header). Verify a new sidecar with `cscli metrics | grep sftp` — lines parsed must equal lines read (private sources stay whitelisted by design).
 
+#### App Container Recreates and Edge Rediscovery
+
+Traefik's docker provider resolves each app's IP once (at provider start or on docker events). After recreating an app container, if the edge keeps serving 503s for that domain, force rediscovery with either:
+
+```bash
+docker network disconnect <project>_app <container> && docker network connect <project>_app <container>
+# or, blunt but sure:
+make restart traefik
+```
+
+This bites especially when an app *changes networks* (old schema → `<project>_app` migration): the provider processed the container before the edge was attached to the new network and will not re-scan on a live network attach alone.
+
 ### Security Model
 
 #### Middleware Chain Order
