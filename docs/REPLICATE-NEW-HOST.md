@@ -4,6 +4,9 @@ Step-by-step checklist to replicate this stack on a fresh host. All the
 automated parts were validated on 2026-12-20; if you follow the order below,
 no step should surprise you.
 
+> Upgrading a host that already runs the previous version? Follow
+> [UPGRADE-EXISTING-HOST.md](UPGRADE-EXISTING-HOST.md) instead.
+
 ## 0. Requirements
 
 - Docker + `docker compose` plugin, `git`, `python3` (venv), `jq`.
