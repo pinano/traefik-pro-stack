@@ -255,6 +255,31 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         ok "Only the edge (traefik) publishes non-loopback ports"
     fi
 
+    # --- Edge network purity: the shared `traefik` network is stack-only.
+    # An app still on the pre-segmentation schema (attached to the edge
+    # network) gives a compromised container lateral reach to every other
+    # app and to the admin panels. Each app belongs in its own
+    # <project>_app network (docs/UPGRADE-EXISTING-HOST.md).
+    edge_ct=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+    if [ -n "$edge_ct" ]; then
+        edge_project=$(docker inspect "$edge_ct" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null)
+        foreign=""
+        for ct in $(docker network inspect traefik --format '{{range .Containers}}{{.Name}}
+{{end}}' 2>/dev/null); do
+            case "$ct" in canary-*) continue ;; esac
+            proj=$(docker inspect "$ct" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null)
+            [ "$proj" = "$edge_project" ] || foreign="$foreign
+$ct"
+        done
+        if [ -n "$foreign" ]; then
+            warn "Old-schema apps still attached to the shared edge network (migrate each to its own <project>_app network — docs/UPGRADE-EXISTING-HOST.md):$foreign"
+        else
+            ok "Edge network is stack-only — every app lives in its own <project>_app network"
+        fi
+    else
+        info "Traefik container not found — skipping edge network purity check"
+    fi
+
     # --- Bouncer middleware invariant: exactly 2 when enabled, none when not.
     TRAEFIK_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
     if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env; then

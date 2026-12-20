@@ -547,6 +547,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Recurring restore test (`make restore-test`): restores a nightly dump into a disposable MariaDB and row-verifies it | ✅ Done | `scripts/restore-test.sh`, `docs/SECURITY-AUDIT-CHECKLIST.md` §9 |
 | Canary edge (`make canary`): disposable traefik+plugin clone validates upgrades with router/AppSec/CAPTCHA E2E checks from an untrusted source IP | ✅ Done | `scripts/canary.sh`, `docs/CANARY.md` |
 | Edge runtime invariants in the audit: port publications, exactly-2 bouncer middlewares, bouncers registered | ✅ Done | `scripts/audit.sh` §7 |
+| Edge network purity in the audit: non-stack containers on the shared `traefik` network flagged for `<project>_app` migration (old-schema apps = lateral-movement surface) | ✅ Done | `scripts/audit.sh` §7 |
 | Auto-refresh CrowdSec hub on every boot (stale-parser protection for old data volumes; restart only when the hub changed, fail-open offline) | ✅ Done | `scripts/init.d/06-boot.sh` |
 
 ---
