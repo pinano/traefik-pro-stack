@@ -121,7 +121,7 @@ def resolve_docker_ip(container: str, network: str):
 captcha_registry = {}
 if os.path.exists(CAPTCHA_KEYS_FILE):
     try:
-        with open(CAPTCHA_KEYS_FILE, 'r', encoding='utf-8') as f:
+        with open(CAPTCHA_KEYS_FILE, 'r', encoding='utf-8-sig') as f:
             reader = csv.reader(f)
             for row in reader:
                 if not row: continue
@@ -226,7 +226,7 @@ def _load_whitelist_csv_entries(path):
     if not os.path.exists(path) or os.path.isdir(path):
         return entries
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(path, 'r', encoding='utf-8-sig') as f:
             reader = csv.reader(f)
             for row in reader:
                 if not row:
@@ -649,7 +649,7 @@ def generate_configs():
     # We do NOT pre-filter lines (which breaks multi-line CSV fields);
     # instead we skip comment/empty rows after parsing.
     try:
-        with open(INPUT_FILE, 'r', newline='', encoding='utf-8') as f:
+        with open(INPUT_FILE, 'r', newline='', encoding='utf-8-sig') as f:
             reader = csv.reader(f, skipinitialspace=True)
             for line_num, row in enumerate(reader, 1):
                 if not row:
