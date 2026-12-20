@@ -1175,6 +1175,14 @@ textarea:focus-visible {
     cursor: not-allowed;
 }
 
+/* 'redirect' pseudo-service in the table: domain-level config, not a backend */
+.data-input[value="redirect"],
+.data-input.service-redirect {
+    color: var(--warning-color);
+    font-weight: 600;
+    background-color: var(--header-bg);
+}
+
 .dropdown-menu::-webkit-scrollbar {
     width: 6px;
 }

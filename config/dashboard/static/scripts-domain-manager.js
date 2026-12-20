@@ -248,6 +248,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Special handling for filtering in service input
             if (input.classList.contains('service-input')) {
+                input.classList.toggle('service-redirect', input.value.trim().toLowerCase() === 'redirect');
                 activeServiceInput = input;
                 const filter = input.value;
                 highlightedServiceIndex = filter ? 0 : -1;
@@ -265,6 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const tr = serviceInput.closest('tr');
         const redirectionInput = tr ? tr.querySelector('input[data-key="redirection"]') : null;
         const redirection = redirectionInput ? redirectionInput.value.trim() : '';
+        serviceInput.classList.toggle('service-redirect', serviceInput.value.trim().toLowerCase() === 'redirect');
         if (redirection !== '') {
             // Forced value is a pending change (unsaved UI picks it up):
             // truth only updates when the row is saved.
@@ -1329,6 +1331,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item.addEventListener('mousedown', (e) => {
                 e.preventDefault(); // Prevent focus loss immediately
                 activeServiceInput.value = service;
+                activeServiceInput.classList.toggle('service-redirect', service.toLowerCase() === 'redirect');
                 // Update truth and mark unsaved directly since validation is passed
                 const tr = activeServiceInput.closest('tr');
                 const id = tr.dataset.id;
