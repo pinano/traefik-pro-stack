@@ -7,7 +7,7 @@ services:
     image: garethgeorge/backrest:v1.15.1
     restart: unless-stopped
     networks:
-      - traefik
+      - admin
     environment:
       - BACKREST_DATA=/data
       - BACKREST_CONFIG=/config/config.json
@@ -50,6 +50,6 @@ services:
         max-file: "3"
 
 networks:
-  traefik:
-    name: traefik
+  admin:
+    name: admin
     external: true

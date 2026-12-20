@@ -7,7 +7,7 @@ services:
     image: phpmyadmin:5.2.3
     restart: unless-stopped
     networks:
-      - traefik
+      - admin
     environment:
       - PMA_ABSOLUTE_URI=https://${DASHBOARD_SUBDOMAIN}.${DOMAIN}/phpmyadmin/
       - TZ=${TZ}
@@ -40,6 +40,6 @@ services:
         max-file: "3"
 
 networks:
-  traefik:
-    name: traefik
+  admin:
+    name: admin
     external: true

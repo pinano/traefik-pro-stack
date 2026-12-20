@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     networks:
       - traefik
-      - anubis-backend
+      - anubis
     read_only: true # prevents writes to container layer
     tmpfs:
       - /tmp
@@ -56,6 +56,6 @@ networks:
   traefik:
     name: traefik
     external: true
-  anubis-backend:
-    name: anubis-backend
+  anubis:
+    name: anubis
     external: true

@@ -504,3 +504,53 @@ def restart_traefik_container(stop_timeout=5):
     except Exception as e:
         log.error(f"restart_traefik_container failed: {e}")
         return False
+
+
+def sync_app_networks():
+    """Attach the Traefik container to every *_app network on this host.
+
+    Each project compose declares its own private `app` network
+    (<project>_app). Traefik must join it to route to that app. Called by the
+    domain-manager apply flow, so registering a domain wires the network
+    automatically. Fully idempotent: already-attached networks are skipped.
+
+    Returns (connected, skipped): lists of network names, or (None, None) if
+    Docker is unreachable or Traefik is not found.
+    """
+    conn = _docker_api_connection(timeout=10)
+    if conn is None:
+        log.warning("sync_app_networks: Docker API unreachable")
+        return None, None
+    try:
+        traefik_id = _traefik_container_info()[0]
+        if not traefik_id:
+            log.warning("sync_app_networks: no Traefik container found")
+            return None, None
+
+        conn.request('GET', f'/containers/{traefik_id}/json')
+        res = conn.getresponse()
+        info = json.loads(res.read().decode('utf-8'))
+        current = set(info.get('NetworkSettings', {}).get('Networks', {}).keys())
+
+        conn.request('GET', '/networks')
+        networks = json.loads(conn.getresponse().read().decode('utf-8'))
+        app_nets = sorted(n['Name'] for n in networks
+                          if n.get('Name', '').endswith('_app'))
+
+        connected, skipped = [], []
+        for net in app_nets:
+            if net in current:
+                skipped.append(net)
+                continue
+            conn.request('POST', f'/networks/{net}/connect?container={traefik_id}')
+            res = conn.getresponse()
+            res.read()
+            if res.status in (200, 204):
+                connected.append(net)
+                log.info(f"sync_app_networks: Traefik connected to {net}")
+            else:
+                log.error(f"sync_app_networks: connect {net} -> HTTP {res.status}")
+        return connected, skipped
+    except Exception as e:
+        log.error(f"sync_app_networks failed: {e}")
+        return None, None

@@ -427,6 +427,12 @@ $COMPOSE_CMD $COMPOSE_FILES config --quiet || echo "   ⚠️ Warning: Config va
 $COMPOSE_CMD --progress quiet $COMPOSE_FILES up -d --no-build --no-recreate --remove-orphans > /dev/null
 echo "   ✅ Stack configuration up-to-date."
 
+# Re-attach Traefik to every <project>_app network. Compose only wires the
+# networks declared in the compose files, so a (re)created Traefik container
+# loses any live-attached app networks until this runs. Idempotent, no-op
+# when nothing is missing.
+./scripts/ensure-networks.sh >/dev/null 2>&1 || true
+
 echo ""
 echo "────────────────────────────────────────────────────────────────────────"
 echo "✅ CONFIGURATION APPLIED SUCCESSFULLY"

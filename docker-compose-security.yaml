@@ -40,7 +40,8 @@ services:
     networks:
       - traefik
       - socket-proxy
-      - crowdsec-backend
+      - crowdsec
+      - observability
     security_opt:
       - no-new-privileges=true
     deploy:
@@ -81,7 +82,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./data/crowdsec/postgres:/var/lib/postgresql/data
     networks:
-      - crowdsec-backend
+      - crowdsec
     security_opt:
       - no-new-privileges=true
     deploy:
@@ -118,7 +119,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./config/valkey/valkey-generated.conf:/valkey.conf:ro
     networks:
-      - anubis-backend
+      - anubis
     deploy:
       resources:
         limits:
@@ -152,8 +153,8 @@ services:
       PG_EXPORTER_DISABLE_SETTINGS_METRICS: "false"
       PG_EXPORTER_DISABLE_DEFAULT_METRICS: "false"
     networks:
-      - traefik
-      - crowdsec-backend
+      - crowdsec
+      - observability
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -197,7 +198,8 @@ services:
       - ./config/crowdsec-web-ui:/app/data
       - /etc/localtime:/etc/localtime:ro
     networks:
-      - traefik
+      - admin
+      - crowdsec
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -211,7 +213,7 @@ services:
       start_period: 45s
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=traefik"
+      - "traefik.docker.network=admin"
       # Router is generated dynamically by generate-config.py (inherits full security middleware chain)
       # Internal port
       - "traefik.http.services.crowdsec-web-ui.loadbalancer.server.port=3000"
@@ -285,11 +287,17 @@ networks:
   traefik:
     name: traefik
     external: true
-  anubis-backend:
+  anubis:
     external: true
   socket-proxy:
     name: socket-proxy
     external: true
-  crowdsec-backend:
-    name: crowdsec-backend
+  crowdsec:
+    name: crowdsec
+    external: true
+  admin:
+    name: admin
+    external: true
+  observability:
+    name: observability
     external: true
