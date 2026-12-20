@@ -36,10 +36,14 @@ def test_anubis_disabled_when_no_domains_configured(tmp_path):
     anubis_flag = tmp_path / '.anubis_available'
     assert not anubis_flag.exists(), ".anubis_available should not exist when no domain uses Anubis"
 
-    # Test compose-files.sh evaluation in project root with flag absent
+    # Test compose-files.sh evaluation in project root with flag absent.
+    # NOTE: only when the production flag is truly absent — this test must
+    # never mutate repo state. It once unlinked a live .anubis_available,
+    # which made the next `compose up --remove-orphans` treat every Anubis
+    # container as an orphan and remove it in production.
     flag_in_root = Path(PROJECT_ROOT) / '.anubis_available'
     if flag_in_root.exists():
-        flag_in_root.unlink()
+        return
 
     proc = subprocess.run(
         ['bash', '-c', 'source scripts/compose-files.sh && echo "$COMPOSE_FILES"'],

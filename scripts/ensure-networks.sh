@@ -55,18 +55,22 @@ for net in anubis-backend crowdsec-backend; do
     fi
 done
 
-# --- 3. Attach Traefik to every *_app network ---------------------------------
-# Each project compose declares its own private `app` network
-# (<project>_app). Traefik joins them so it can route to every app without
-# the apps ever sharing a network between themselves. Live `connect` (no
-# recreate) is enough: Traefik discovers backends on newly attached networks.
+# --- 3. Attach Traefik to missing networks ------------------------------------
+# Traefik must reach: the global networks declared in docker-compose-edge.yaml
+# plus every <project>_app network on this host. Each project compose declares
+# its own private `app` network (<project>_app). Traefik joins them so it can
+# route to every app without the apps ever sharing a network between
+# themselves. Live `connect` (no recreate) is enough: Traefik discovers
+# backends on newly attached networks. This also self-heals a Traefik
+# container that was started before a new global network existed.
 traefik_id=$(docker ps --filter 'name=traefik' --format '{{.ID}}' | head -1)
 if [ -z "$traefik_id" ]; then
     exit 0
 fi
 
 attached=$(docker inspect "$traefik_id" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
-for net in $(docker network ls --format '{{.Name}}' | grep -E '_app$'); do
+for net in traefik socket-proxy anubis admin observability \
+           $(docker network ls --format '{{.Name}}' | grep -E '_app$'); do
     case " $attached " in
         *" $net "*)
             ;;  # already attached
