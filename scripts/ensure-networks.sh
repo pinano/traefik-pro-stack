@@ -56,18 +56,41 @@ for net in anubis-backend crowdsec-backend; do
 done
 
 # --- 3. Attach Traefik to missing networks ------------------------------------
-# Traefik must reach: the global networks declared in docker-compose-edge.yaml
-# plus every <project>_app network on this host. Each project compose declares
-# its own private `app` network (<project>_app). Traefik joins them so it can
-# route to every app without the apps ever sharing a network between
-# themselves. Live `connect` (no recreate) is enough: Traefik discovers
-# backends on newly attached networks. This also self-heals a Traefik
-# container that was started before a new global network existed.
-traefik_id=$(docker ps --filter 'name=traefik' --format '{{.ID}}' | head -1)
+# Find the PRODUCTION edge container. Prefer compose labels (exact project +
+# service): a naive `name=traefik` filter also matches the canary edge
+# (canary-traefik) and stray compose-default recreations (traefik-traefik-N),
+# and docker ps lists newest-first — the wrong pick would silently receive
+# the app-network attachments while the real edge stayed broken.
+# PROJECT_NAME comes from the environment (start.sh / restart-internal.sh
+# source .env before calling) or is read from .env directly.
+if [ -z "${PROJECT_NAME:-}" ] && [ -f "$(dirname "$0")/../.env" ]; then
+    PROJECT_NAME=$(sed -n 's/^PROJECT_NAME=//p' "$(dirname "$0")/../.env" | head -1 | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+fi
+traefik_id=""
+if [ -n "${PROJECT_NAME:-}" ]; then
+    traefik_id=$(docker ps --filter "label=com.docker.compose.project=$PROJECT_NAME" \
+                        --filter "label=com.docker.compose.service=traefik" \
+                        --format '{{.ID}}' | head -1)
+fi
+if [ -z "$traefik_id" ]; then
+    # Fallback: name match, excluding canary/test edges and compose-default
+    # orphans (traefik-traefik-N).
+    traefik_id=$(docker ps --filter 'name=traefik' --format '{{.ID}} {{.Names}}' \
+        | while read -r _id _name; do
+              case "$_name" in canary-*|traefik-traefik-*) continue ;; esac
+              echo "$_id"
+              break
+          done | head -1)
+fi
 if [ -z "$traefik_id" ]; then
     exit 0
 fi
 
+# Attach to: the global networks declared in docker-compose-edge.yaml plus
+# every <project>_app network on this host. Live `connect` (no recreate) is
+# enough: Traefik discovers backends on newly attached networks. This also
+# self-heals a Traefik container that was started before a new global
+# network existed.
 attached=$(docker inspect "$traefik_id" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 for net in traefik socket-proxy anubis crowdsec admin observability \
            $(docker network ls --format '{{.Name}}' | grep -E '_app$'); do
