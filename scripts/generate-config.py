@@ -141,6 +141,35 @@ if os.path.exists(CAPTCHA_KEYS_FILE):
     except Exception as e:
         print(f"    ⚠️ Warning: Error loading {CAPTCHA_KEYS_FILE}: {e}")
 
+# Group captcha domains by key set: (provider, site_key, secret_key). The
+# bouncer runs interpreted by yaegi, and concurrent instantiation of many
+# middlewares can deadlock it (see the middleware generation block), so the
+# generator emits ONE middleware instance per distinct key set — not per
+# domain. Single key set → unsuffixed names ('crowdsec-check' /
+# 'crowdsec-check-assets'). Multiple sets → 'crowdsec-check-set<N>' /
+# 'crowdsec-check-assets-set<N>', and the plain 'crowdsec-check' becomes a
+# ban-only middleware for domains without captcha.
+_captcha_sets = {}          # (provider, site, secret) -> suffix ('setN')
+captcha_set_suffix = {}     # domain -> suffix ('' when a single set exists)
+for _dom, _info in captcha_registry.items():
+    _key = (_info['provider'], _info['site_key'], _info['secret_key'])
+    if _key not in _captcha_sets:
+        _captcha_sets[_key] = f"set{len(_captcha_sets) + 1}"
+    captcha_set_suffix[_dom] = _captcha_sets[_key]
+if len(_captcha_sets) <= 1:
+    for _k in _captcha_sets:
+        _captcha_sets[_k] = ''
+    for _dom in captcha_set_suffix:
+        captcha_set_suffix[_dom] = ''
+
+
+def captcha_mw_name(root_dom, assets=False):
+    """Bouncer middleware name handling captcha for root_dom."""
+    sfx = captcha_set_suffix.get(root_dom, '')
+    base = 'crowdsec-check-assets' if assets else 'crowdsec-check'
+    return f"{base}-{sfx}" if sfx else base
+
+
 # Blocked Paths (Comma-separated list of regex patterns)
 BLOCKED_PATHS_STR = get_env_safe('TRAEFIK_BLOCKED_PATHS', '')
 
@@ -417,7 +446,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         mw_list.append(redirect_mw_name)
 
     if CROWDSEC_BOUNCER_ENABLE:
-        mw_list.append('crowdsec-check')
+        mw_list.append(captcha_mw_name(root))
     
     # Protecting against Slowloris ASAP
     mw_list.append('global-buffering')
@@ -524,7 +553,7 @@ def process_router(entry, http_section, domain_to_cert_def):
     # banned IPs cannot bypass the firewall by requesting static-looking URLs.
     assets_mw = []
     if CROWDSEC_BOUNCER_ENABLE:
-        assets_mw.append("crowdsec-check-assets")
+        assets_mw.append(captcha_mw_name(root, assets=True))
     assets_mw += ["security-headers", "global-ratelimit-assets", "global-compress"]
 
     assets_router_name = f"static-assets-{safe_domain}"
@@ -571,7 +600,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         if redirection:
             fallback_mw.append(f"redirect-{safe_domain}")
         if CROWDSEC_BOUNCER_ENABLE:
-            fallback_mw.append('crowdsec-check')
+            fallback_mw.append(captcha_mw_name(root))
         fallback_mw.append('security-headers')
         if 'rate' in extra or 'burst' in extra:
             fallback_mw.append(f"rl-{safe_domain}")
@@ -941,61 +970,66 @@ def generate_configs():
             'crowdsecAppsecTrustedIPs': CLIENT_TRUSTED_IPS
         }
 
-        # Single shared middleware for every router (main + assets + fallback).
-        # IMPORTANT: traefik instantiates the plugin once per middleware NAME,
-        # and concurrent instantiation of several crowdsec middlewares deadlocks
-        # inside yaegi (chan send during stream/redis init — incident of
-        # 2026-12-19/20, confirmed with goroutine dumps). Keep exactly ONE
-        # instance; per-domain captcha variants are collapsed into it (all
-        # domains currently share the same captcha keys).
-        captcha_config = {}
-        if captcha_registry:
-            first_dom, first_info = next(iter(captcha_registry.items()))
-            differing = [
-                dom for dom, info in captcha_registry.items()
-                if (info['provider'], info['site_key'], info['secret_key'])
-                != (first_info['provider'], first_info['site_key'], first_info['secret_key'])
-            ]
-            if differing:
-                print(
-                    f"    ⚠️ Multiple captcha key sets detected; using "
-                    f"{first_dom}'s keys for all domains (differing: {differing})"
-                )
+        # ONE middleware instance per distinct captcha key set (NOT per
+        # domain): traefik instantiates the plugin once per middleware NAME,
+        # and concurrent instantiation of many crowdsec middlewares can
+        # deadlock inside yaegi (chan send during stream/redis init —
+        # incident of 2026-12-19/20, confirmed with goroutine dumps). The
+        # other trigger — DNS resolution inside the interpreted redis client
+        # — is already removed by pinning IPs above. With IPs pinned, 2
+        # concurrent instances are verified working in production; keep the
+        # number of key sets small and prefer unifying captcha keys per host
+        # when possible.
+        if len(_captcha_sets) > 1:
+            print(
+                f"    ⚠️ {len(_captcha_sets)} distinct captcha key sets → "
+                f"{len(_captcha_sets) * 2 + 1} bouncer middlewares. Every extra "
+                f"concurrent plugin instance increases yaegi deadlock risk — "
+                f"prefer unifying the captcha keys per host."
+            )
+
+        for (_provider, _site, _secret), _sfx in _captcha_sets.items():
+            suffix = f"-{_sfx}" if _sfx else ''
             captcha_config = {
-                'captchaProvider': first_info['provider'],
-                'captchaSiteKey': first_info['site_key'],
-                'captchaSecretKey': first_info['secret_key'],
+                'captchaProvider': _provider,
+                'captchaSiteKey': _site,
+                'captchaSecretKey': _secret,
                 'captchaGracePeriodSeconds': CROWDSEC_CAPTCHA_GRACE_PERIOD,
                 'captchaHTMLFilePath': '/captcha.html',
             }
 
-        main_crowdsec_config = copy.deepcopy(base_crowdsec_config)
-        main_crowdsec_config.update(captcha_config)
-        traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
-            'plugin': {
-                'crowdsec': main_crowdsec_config
+            main_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+            main_crowdsec_config.update(captcha_config)
+            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check{suffix}"] = {
+                'plugin': {
+                    'crowdsec': main_crowdsec_config
+                }
             }
-        }
 
-        # Lightweight variant for the static-assets routers: enforces CrowdSec
-        # ban decisions (Redis/stream cached) but skips AppSec payload
-        # inspection so asset serving stays cheap under high traffic.
-        # Prevents banned IPs from bypassing the firewall via *.css/js/png URLs.
-        # Keeps CAPTCHA config so static files honor the solved CAPTCHA grace
-        # period in Redis instead of falling back to 403 Forbidden.
-        assets_crowdsec_config = copy.deepcopy(base_crowdsec_config)
-        assets_crowdsec_config.update(captcha_config)
-        assets_crowdsec_config['crowdsecAppsecEnabled'] = False
-        traefik_dynamic_conf['http']['middlewares']['crowdsec-check-assets'] = {
-            'plugin': {
-                'crowdsec': assets_crowdsec_config
+            # Lightweight variant for the static-assets routers: enforces CrowdSec
+            # ban decisions (Redis/stream cached) but skips AppSec payload
+            # inspection so asset serving stays cheap under high traffic.
+            # Prevents banned IPs from bypassing the firewall via *.css/js/png URLs.
+            # Keeps CAPTCHA config so static files honor the solved CAPTCHA grace
+            # period in Redis instead of falling back to 403 Forbidden.
+            assets_crowdsec_config = copy.deepcopy(base_crowdsec_config)
+            assets_crowdsec_config.update(captcha_config)
+            assets_crowdsec_config['crowdsecAppsecEnabled'] = False
+            traefik_dynamic_conf['http']['middlewares'][f"crowdsec-check-assets{suffix}"] = {
+                'plugin': {
+                    'crowdsec': assets_crowdsec_config
+                }
             }
-        }
 
-        # NOTE: no per-domain crowdsec middlewares — they are collapsed into the
-        # single shared 'crowdsec-check' / 'crowdsec-check-assets' instances
-        # above to avoid the yaegi multi-instantiation deadlock. See the comment
-        # on the main middleware definition.
+        # When captcha sets use suffixed names, the unsuffixed
+        # 'crowdsec-check' is free to serve as the plain ban-only middleware
+        # for domains without captcha.
+        if len(_captcha_sets) > 1:
+            traefik_dynamic_conf['http']['middlewares']['crowdsec-check'] = {
+                'plugin': {
+                    'crowdsec': copy.deepcopy(base_crowdsec_config)
+                }
+            }
 
     # Blocked Paths Middleware (Conditional)
     if BLOCKED_PATHS:

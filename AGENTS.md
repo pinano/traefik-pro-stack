@@ -232,7 +232,8 @@ Do not edit `acquis.yaml` or `profiles.yaml` directly — edit their respective 
 Request → [Redirect Regex (Index 0)] → (if match: 301/302 immediate return)
        → [UA Blacklist Router] → (if match: 403)
        → [CrowdSec Bouncer (CROWDSEC_BOUNCER_ENABLE=true; L7 bans + CAPTCHA +
-          + AppSec forwarding. ONE shared middleware instance — see yaegi note)]
+          + AppSec forwarding. ONE instance per captcha key set (fewer is
+          safer — see yaegi note))]
        → [Slowloris Buffer]
        → [Security Headers]
        → [Error Pages (502-504)]
