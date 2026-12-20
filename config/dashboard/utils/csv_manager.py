@@ -78,7 +78,7 @@ def read_csv_report():
     skipped = []
     if not os.path.exists(DOMAINS_CSV_PATH):
         return data, skipped
-    with open(DOMAINS_CSV_PATH, mode='r', encoding='utf-8') as f:
+    with open(DOMAINS_CSV_PATH, mode='r', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
         for row in reader:
             if not row:
@@ -191,7 +191,7 @@ def read_captcha_csv():
     data = []
     if not os.path.exists(CAPTCHA_CSV_PATH):
         return data
-    with open(CAPTCHA_CSV_PATH, mode='r', encoding='utf-8') as f:
+    with open(CAPTCHA_CSV_PATH, mode='r', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
         for row in reader:
             if not row:
