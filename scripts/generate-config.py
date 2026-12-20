@@ -430,10 +430,13 @@ def process_router(entry, http_section, domain_to_cert_def):
     if redirection:
         redirect_mw_name = f"redirect-{safe_domain}"
         
-        # Normalize target to have protocol
+        # Normalize target to have protocol, and strip any trailing slash:
+        # the replacement template appends "/${1}" itself, so a target like
+        # "https://example.com/" would turn every "/" request into "//".
         target = redirection
         if not target.startswith("http"):
             target = f"https://{target}"
+        target = target.rstrip('/')
             
         escaped_domain = re.escape(domain)
         http_section['middlewares'][redirect_mw_name] = {
