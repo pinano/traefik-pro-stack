@@ -560,6 +560,8 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Canary edge (`make canary`): disposable traefik+plugin clone validates upgrades with router/AppSec/CAPTCHA E2E checks from an untrusted source IP | ✅ Done | `scripts/canary.sh`, `docs/CANARY.md` |
 | Edge runtime invariants in the audit: port publications, exactly-2 bouncer middlewares, bouncers registered | ✅ Done | `scripts/audit.sh` §7 |
 | Edge network purity in the audit: non-stack containers on the shared `traefik` network flagged for `<project>_app` migration (old-schema apps = lateral-movement surface) | ✅ Done | `scripts/audit.sh` §7 |
+| CrowdSec acquisition coverage in the audit: every container matching `container_name_regexp` is cross-checked against `cscli metrics`; `*sftp*` sidecars must set `LOG_STDOUT=true` and parse ~all lines read (read>0 parsed=0 = broken acquisition; absent from metrics right after a restart = OK) | ✅ Done | `scripts/audit.sh` §7 |
+| Database exposure in the audit: containers running known DB engines (mariadb/mysql/postgres/mongo/redis/valkey/...) must publish ports on loopback only (host-side dumps still work) and stay off the edge network; image-based, so no name allowlist can exempt them | ✅ Done | `scripts/audit.sh` §7 |
 | Auto-refresh CrowdSec hub on every boot (stale-parser protection for old data volumes; restart only when the hub changed, fail-open offline) | ✅ Done | `scripts/init.d/06-boot.sh` |
 
 ---

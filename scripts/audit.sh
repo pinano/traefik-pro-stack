@@ -255,6 +255,42 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         ok "Only the edge (traefik) publishes non-loopback ports"
     fi
 
+    # --- Database exposure: containers running known database engines must
+    # not publish ports beyond loopback (host/LAN/gateway reachability
+    # bypasses the edge and CrowdSec) nor hang off the shared edge network.
+    # Loopback-only publications stay allowed: host-side dumps/backups and
+    # admin tooling still need them. Image-based selection makes this check
+    # independent from the name-based allowlist of the port rule above.
+    db_list=""
+    db_bad=0
+    for ct in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+        img=$(docker inspect "$ct" --format '{{.Config.Image}}' 2>/dev/null)
+        case "$img" in
+            *mariadb*|*mysql*|*postgres*|*pgsql*|*mongo*|*redis*|*valkey*|*mssql*|*couchdb*|*influx*)
+                case "$img" in *exporter*) continue ;; esac
+                ;;
+            *) continue ;;
+        esac
+        db_list="$db_list
+  $ct ($img)"
+        bad_pub=$(docker port "$ct" 2>/dev/null | grep -vE -- '-> (127\.0\.0\.1|\[::1\]):' || true)
+        if [ -n "$bad_pub" ]; then
+            db_bad=1
+            bad "$ct ($img) publishes ports beyond loopback — reachable from the host LAN/gateway, bypassing the edge and CrowdSec:\n$bad_pub"
+        fi
+        case "$(docker inspect "$ct" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)" in
+            *traefik*)
+                db_bad=1
+                bad "$ct ($img) is attached to the shared edge network 'traefik' — databases belong in app-internal networks only (docs/UPGRADE-EXISTING-HOST.md)"
+                ;;
+        esac
+    done
+    if [ -z "$db_list" ]; then
+        ok "No database containers running — nothing to verify"
+    elif [ "$db_bad" -eq 0 ]; then
+        ok "Database containers verified (loopback-only ports, off the edge network):$db_list"
+    fi
+
     # --- Edge network purity: the shared `traefik` network is stack-only.
     # An app still on the pre-segmentation schema (attached to the edge
     # network) gives a compromised container lateral reach to every other
@@ -278,6 +314,85 @@ $ct"
         fi
     else
         info "Traefik container not found — skipping edge network purity check"
+    fi
+
+    # --- CrowdSec acquisition coverage: a container CrowdSec cannot treat is
+    # an exposed service running without bruteforce/log protection. The
+    # docker acquisition (config/crowdsec/acquis-base.yaml) selects containers
+    # by name regexp; two tiers are audited:
+    #   * sidecars named *sftp* (convention: AGENTS.md "Sidecar Log Ingestion
+    #     (SFTP and friends)"): must set LOG_STDOUT=true (LSIO images log to
+    #     an internal s6-log otherwise) and parse ~all lines read (sshd).
+    #   * any other acquisition target (e.g. the edge itself, whose access
+    #     log legitimately mixes parsed and non-access lines): must parse
+    #     something as soon as lines are read.
+    cs_metrics_ct=$(docker ps --format '{{.Names}}' 2>/dev/null | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
+    acq_regexp=$(sed -n '/container_name_regexp:/,/^[^ -]/p' config/crowdsec/acquis-base.yaml 2>/dev/null | grep -oE '"[^"]*"' | tr -d '"' | paste -sd'|' -)
+    [ -n "$acq_regexp" ] || acq_regexp='.*sftp.*'
+    acq_cts=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E "$acq_regexp" || true)
+    if [ -n "$acq_cts" ]; then
+        cs_metrics=""
+        if [ -n "$cs_metrics_ct" ]; then
+            cs_metrics=$(docker exec "$cs_metrics_ct" cscli metrics 2>/dev/null)
+        fi
+        if [ -z "$cs_metrics" ]; then
+            info "CrowdSec metrics unavailable — parser health not cross-checked (env checks still apply)"
+        fi
+        acq_healthy=""
+        acq_wait=""
+        acq_bad=0
+        for ct in $acq_cts; do
+            case "$ct" in
+            *sftp*)
+                if docker inspect "$ct" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -q '^LOG_STDOUT=true$'; then
+                    env_state="true"
+                else
+                    env_state="missing"
+                    acq_bad=1
+                    warn "$ct: LOG_STDOUT=true missing — sshd logs stay in the container's internal s6-log, invisible to CrowdSec (see AGENTS.md 'Sidecar Log Ingestion (SFTP and friends)')"
+                fi
+                ;;
+            *) env_state="n/a (not an sftp sidecar)" ;;
+            esac
+            if [ -n "$cs_metrics" ]; then
+                # Metrics table: | docker:/<name> | read | parsed | unparsed | poured | whitelisted |
+                # Values may be humanized (3.68k); '-' means 0. Absence of the
+                # row is normal right after a crowdsec restart (metrics reset)
+                # or with no connections yet.
+                row=$(printf '%s\n' "$cs_metrics" | awk -F'|' -v src="docker:/$ct" '
+                    function num(x) { gsub(/ /, "", x); if (x ~ /k$/) return x * 1000; if (x ~ /M$/) return x * 1000000; return x + 0 }
+                    { s = $2; gsub(/ /, "", s); if (s == src) { print num($3) "/" num($4); exit } }')
+                read_lines=${row%%/*}
+                parsed_lines=${row##*/}
+                if [ -z "$row" ]; then
+                    acq_wait="$acq_wait
+  $ct"
+                    info "$ct: absent from CrowdSec metrics — normal right after a (re)start or with no connections yet; if it persists while the service produces logs, check the docker acquisition (container_name_regexp, docker-socket-proxy)"
+                elif [ "$read_lines" -eq 0 ]; then
+                    acq_wait="$acq_wait
+  $ct"
+                    info "$ct: 0 log lines read yet (LOG_STDOUT=$env_state) — parser health verifiable once traffic flows"
+                elif [ "$parsed_lines" -eq 0 ]; then
+                    acq_bad=1
+                    warn "$ct: CrowdSec read $read_lines log lines and parsed none — acquisition label/type mismatch or unexpected format (sftp sidecars need type: sshd; see AGENTS.md 'Sidecar Log Ingestion (SFTP and friends)')"
+                elif [ "$parsed_lines" -lt "$read_lines" ] && case "$ct" in *sftp*) true ;; *) false ;; esac; then
+                    acq_bad=1
+                    warn "$ct: CrowdSec parsed $parsed_lines of $read_lines sshd lines — some lines unparsed (format must match crowdsecurity/sshd-logs)"
+                else
+                    acq_healthy="$acq_healthy
+  $ct ($read_lines read / $parsed_lines parsed)"
+                fi
+            fi
+        done
+        if [ "$acq_bad" -eq 1 ]; then
+            :
+        elif [ -n "$acq_wait" ]; then
+            ok "CrowdSec acquisition coverage: env/format checks passed; parser health pending traffic for:$acq_wait"
+        else
+            ok "CrowdSec acquisition coverage verified (env + parser):$acq_healthy"
+        fi
+    else
+        ok "No containers match the CrowdSec acquisition regexps — nothing to verify"
     fi
 
     # --- Bouncer middleware invariant: exactly 2 when enabled, none when not.
