@@ -321,16 +321,36 @@ make rebuild          # Rebuild dashboard and watchdog images
 make logs traefik     # Tail logs for a service
 make shell crowdsec   # Open a shell in a container
 make validate         # Validate .env for errors
+make audit            # Read-only security & performance audit (see docs/SECURITY-AUDIT-CHECKLIST.md)
+make health           # Health diagnostics
+make check-updates    # Scan compose files & registries for newer image tags
+make canary           # Isolated canary edge: validate traefik/plugin upgrades before prod (see docs/CANARY.md)
+make restore-test     # Restore a nightly DB dump into a disposable MariaDB (sudo)
 make crowdsec-decisions   # List active bans
 make crowdsec-unban 1.2.3.4
 make crowdsec-whitelist   # Manage CrowdSec IP whitelist (config/crowdsec/whitelist.csv & live reload)
 make crowdsec-db-stats    # Show CrowdSec PostgreSQL DB size, rows, and connections
 make crowdsec-db-shell    # Interactive psql terminal in the CrowdSec DB
 make certs-info       # Certificate status summary
-make check-updates    # Check for Docker image updates in compose files
 make upgrade-postgres [VERSION=...]  # PostgreSQL upgrade (no arg: migrates to the compose tag)
 make help             # Full list of commands
 ```
+
+### Upgrading Traefik or the bouncer plugin — the mandatory workflow
+
+Never bump an image tag and restart production directly. The bouncer runs
+interpreted by yaegi and bad version combinations deadlock the whole edge
+(incidents 2026-12-19/20). Always:
+
+```bash
+make check-updates              # 1. discover newer tags (compose files vs registries)
+# 2. bump the tag locally (compose file / plugin version)
+make canary && make canary-test # 3. prove the combination on a disposable edge
+make canary-down                # 4. clean up
+make restart traefik            # 5. deploy to production only after CANARY PASSED
+```
+
+Details, topology and gotchas: [docs/CANARY.md](docs/CANARY.md).
 
 ### Diagnosing `acme.json` (schema gotcha)
 
@@ -512,6 +532,11 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Boot-time permission policy (exec bits on bind-mounted scripts, secret-file modes, Prometheus data dir owned by `HOST_UID`) | ✅ Done | `scripts/init.d/04-permissions.sh`, `scripts/init.d/04-assets.sh` |
 | Auto-generated `@docker` routers isolated from public entryPoints (`asDefault` loopback sink, unmatchable `defaultRule`, `websecure` default TLS) | ✅ Done | `traefik.yaml.template`, `scripts/audit.sh`, `test_traefik_static_hardening.py` |
 | Network segmentation: `admin`/`observability`/`<project>_app` planes; panels and telemetry off the edge network; Traefik auto-attach via `ensure-networks.sh` + dashboard apply-flow sync | ✅ Done | `docker-compose-*.yaml`, `scripts/ensure-networks.sh`, `config/dashboard/utils/system.py` |
+| `crowdsec` network declared for the edge traefik (compose + `ensure-networks.sh` attach list): pinned LAPI/AppSec IPs were unreachable after any traefik recreation → silent WAF fail-open (incident 2026-12-20) | ✅ Done | `docker-compose-edge.yaml`, `scripts/ensure-networks.sh` |
+| Watchdog: traefik attachment check (crowdsec/anubis networks) + pinned-IP drift alert | ✅ Done | `config/watchdog/check-crowdsec.sh` |
+| Recurring restore test (`make restore-test`): restores a nightly dump into a disposable MariaDB and row-verifies it | ✅ Done | `scripts/restore-test.sh`, `docs/SECURITY-AUDIT-CHECKLIST.md` §9 |
+| Canary edge (`make canary`): disposable traefik+plugin clone validates upgrades with router/AppSec/CAPTCHA E2E checks from an untrusted source IP | ✅ Done | `scripts/canary.sh`, `docs/CANARY.md` |
+| Edge runtime invariants in the audit: port publications, exactly-2 bouncer middlewares, bouncers registered | ✅ Done | `scripts/audit.sh` §7 |
 
 ---
 
@@ -564,6 +589,8 @@ make restart     # Full restart
 make validate    # Validate .env
 make audit       # Read-only security & performance audit (see docs/SECURITY-AUDIT-CHECKLIST.md)
 make health      # Health diagnostics
+make canary      # Disposable edge to validate traefik/plugin upgrades (docs/CANARY.md)
+make restore-test  # Prove nightly DB dumps actually restore (sudo)
 make help        # Full list
 ```
 
