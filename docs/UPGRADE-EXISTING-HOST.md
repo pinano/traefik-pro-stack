@@ -169,3 +169,8 @@ docker exec stack-crowdsec-1 cscli parsers list | grep custom   # empty? read on
 . scripts/compose-files.sh && docker compose -p stack --profile crowdsec $COMPOSE_FILES up -d --force-recreate crowdsec
 docker exec stack-crowdsec-1 cscli parsers list | grep custom   # both parsers back
 ```
+
+The recreate also wipes the container layer holding the mysql collection the
+boot script installs — finish with `make start` (you will see
+`Installing crowdsecurity/mysql collection... done!`) before `make audit`,
+or every exposed DB reports FAIL with mysql-bf missing.
