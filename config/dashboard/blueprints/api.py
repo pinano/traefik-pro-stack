@@ -689,7 +689,7 @@ def _resolve_expected_ip():
         return None, {'status': 'error', 'message': f'Could not resolve host domain ({host_domain})'}
     return expected_ip, None
 
-def _check_single_domain(entry, expected_ip, services):
+def _check_single_domain(entry, expected_ip, services, known_domains=None):
     domain_to_check = entry.get('domain', '').strip()
     redirection_to_check = entry.get('redirection', '').strip()
     service_to_check = entry.get('service_name', '').strip()
@@ -716,15 +716,25 @@ def _check_single_domain(entry, expected_ip, services):
             result['status'] = 'mismatch'
 
     if redirection_to_check:
-        redir_ip = _resolve_for_check(redirection_to_check, expected_ip)
-        if not redir_ip:
-            result['redirection'] = {'status': 'error', 'message': 'Resolution failed'}
-            result['status'] = 'mismatch'
-        elif redir_ip != expected_ip:
-            result['redirection'] = {'status': 'mismatch', 'expected': expected_ip, 'actual': redir_ip}
-            result['status'] = 'mismatch'
+        if known_domains is not None and redirection_to_check.lower() not in known_domains:
+            # External target (not a domain of this stack): comparing its IP
+            # against this host would flag a permanent false mismatch. Only
+            # require the name to resolve so dead targets are still caught.
+            if _resolve_for_check(redirection_to_check, expected_ip):
+                result['redirection'] = {'status': 'skipped', 'message': 'External target'}
+            else:
+                result['redirection'] = {'status': 'error', 'message': 'Resolution failed'}
+                result['status'] = 'mismatch'
         else:
-            result['redirection']['status'] = 'match'
+            redir_ip = _resolve_for_check(redirection_to_check, expected_ip)
+            if not redir_ip:
+                result['redirection'] = {'status': 'error', 'message': 'Resolution failed'}
+                result['status'] = 'mismatch'
+            elif redir_ip != expected_ip:
+                result['redirection'] = {'status': 'mismatch', 'expected': expected_ip, 'actual': redir_ip}
+                result['status'] = 'mismatch'
+            else:
+                result['redirection']['status'] = 'match'
 
     if anubis_subdomain and domain_to_check:
         root_domain = get_root_domain(domain_to_check)
@@ -768,12 +778,19 @@ def check_domains_batch():
         return jsonify([error_result] * len(entries))
 
     services = get_external_services()
+    # Domains this stack owns: a redirection to one of them must resolve to
+    # the same IP. Anything else is an external target — no IP comparison.
+    # NOTE: only the 'domain' column counts — including redirection values
+    # here would make every target "known" and the external branch dead.
+    known_domains = {e.get('domain', '').strip().lower() for e in entries if isinstance(e, dict)}
+    known_domains.add(DOMAIN.strip().lower())
+    known_domains.discard('')
     results = [None] * len(entries)
     max_workers = min(30, len(entries)) if entries else 1
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_idx = {
-            executor.submit(_check_single_domain, entry, expected_ip, services): idx
+            executor.submit(_check_single_domain, entry, expected_ip, services, known_domains): idx
             for idx, entry in enumerate(entries)
         }
         for future in as_completed(future_to_idx):
