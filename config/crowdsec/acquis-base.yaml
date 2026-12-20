@@ -16,7 +16,12 @@ docker_host: "tcp://docker-socket-proxy:2375"
 container_name_regexp:
  - ".*sftp.*"
 labels:
-  type: syslog
+  # type: sshd (NOT syslog): LSIO openssh-server with LOG_STDOUT=true emits
+  # raw sshd -e lines without an RFC3164 header, which crowdsecurity/syslog-logs
+  # cannot parse (all lines dropped). The non-syslog branch maps the label to
+  # program=sshd so crowdsecurity/sshd-logs (container-aware, anchored groks)
+  # parses them and feeds the sshd bruteforce scenarios.
+  type: sshd
 
 ## NOTE: THE SEPARATOR --- IS REQUIRED BETWEEN THE TWO BLOCKS
 ## NOTE: Do NOT add AppSec config here. It is appended by start.sh when CROWDSEC_APPSEC_ENABLE=true.
