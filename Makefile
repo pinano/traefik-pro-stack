@@ -347,6 +347,17 @@ endif
 ensure-networks: ## Create external Docker networks if they do not exist
 	@./scripts/ensure-networks.sh
 
+##@help net-watcher-install
+## Installs the host-level service that auto-attaches Traefik to new
+## <project>_app networks as they appear (zero manual steps per project).
+.PHONY: net-watcher-install
+net-watcher-install: ## Auto-attach watcher: Traefik joins new <project>_app nets (sudo)
+	@sudo ./scripts/net-watcher-install.sh
+
+.PHONY: net-watcher-logs
+net-watcher-logs: ## Follow the net-watcher service logs
+	@sudo journalctl -u traefik-net-watcher -f --no-pager
+
 ##@help rebuild
 ## Rebuilds custom images from their Dockerfiles.
 ## - By default, rebuilds the 'dashboard' and 'watchdog' images.
