@@ -105,6 +105,7 @@ If `.env` does not exist, `make start` will automatically prompt for the environ
 ### Production / Staging: In 3 Commands
 
 > Deploying to a **new host**? Follow [`docs/REPLICATE-NEW-HOST.md`](docs/REPLICATE-NEW-HOST.md) — the full checklist including the bouncer enablement flow.
+> Upgrading an **existing host** (pre-segmentation)? Follow [`docs/UPGRADE-EXISTING-HOST.md`](docs/UPGRADE-EXISTING-HOST.md) — zero-downtime order and per-app network migration.
 
 ```bash
 # 1. Initialize the environment (creates .venv, installs dependencies, generates .env)
