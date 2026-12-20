@@ -45,7 +45,8 @@ services:
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - /etc/localtime:/etc/localtime:ro
     networks:
-      - traefik
+      - admin
+      - observability
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -61,7 +62,9 @@ services:
           memory: 1G
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=traefik"
+      # Grafana comparte dos redes con Traefik (admin + observability):
+      # la label es obligatoria para desambiguar por cuál enrutar.
+      - "traefik.docker.network=admin"
       # Router is generated dynamically by generate-config.py (inherits full security middleware chain)
       # Service: Tell Traefik that Grafana listens on internal port 3000
       - "traefik.http.services.grafana-frontend.loadbalancer.server.port=3000"
@@ -85,7 +88,7 @@ services:
     environment:
       - TZ=${TZ}
     networks:
-      - traefik
+      - observability
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -133,8 +136,8 @@ services:
     # Alloy needs the 'run' argument and also to point at the config file
     command: run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
     networks:
-      - traefik
       - socket-proxy
+      - observability
     deploy:
       resources:
         limits:
@@ -181,7 +184,7 @@ services:
       - ./config/prometheus/remote-write-token:/etc/prometheus/remote-write-token:ro
       - ./data/prometheus:/prometheus
     networks:
-      - traefik
+      - observability
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -214,8 +217,8 @@ services:
       - REDIS_ADDR=redis:6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     networks:
-      - traefik
-      - anubis-backend
+      - anubis
+      - observability
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -235,12 +238,15 @@ services:
         max-file: "3"
 
 networks:
-  traefik:
-    name: traefik
+  admin:
+    name: admin
+    external: true
+  observability:
+    name: observability
     external: true
   socket-proxy:
     name: socket-proxy
     external: true
-  anubis-backend:
-    name: anubis-backend
+  anubis:
+    name: anubis
     external: true

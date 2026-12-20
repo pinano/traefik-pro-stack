@@ -7,7 +7,7 @@ services:
     image: filebrowser/filebrowser:v2.63.23
     restart: unless-stopped
     networks:
-      - traefik
+      - admin
     environment:
       - FB_BASEURL=/filebrowser
       - FB_DATABASE=/database/filebrowser.db
@@ -51,6 +51,6 @@ services:
         max-file: "3"
 
 networks:
-  traefik:
-    name: traefik
+  admin:
+    name: admin
     external: true

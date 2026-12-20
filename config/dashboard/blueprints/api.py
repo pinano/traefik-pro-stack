@@ -14,7 +14,7 @@ from flask import Blueprint, request, jsonify, Response
 from blueprints.auth import login_required
 from extensions import limiter
 from config import BASE_DIR, GENERATE_CONFIG_SCRIPT, RESTART_INTERNAL_SCRIPT, WHITELIST_SCRIPT, DASHBOARD_SUBDOMAIN, DOMAIN, TRAEFIK_ACME_ENV_TYPE, ACME_FILE
-from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets, is_traefik_running, restart_traefik_container
+from utils.system import get_subprocess_env, build_compose_env, get_external_services, resolve_domain, check_host_file, is_localhost_domain, get_ssl_status_map, redact_secrets, is_traefik_running, restart_traefik_container, sync_app_networks
 from utils.csv_manager import (
     read_csv, write_csv, read_captcha_csv, write_captcha_csv,
     validate_captcha_data, get_root_domain, get_domain_data_error,
@@ -824,6 +824,18 @@ def apply_config_stream():
             process.stdout.close()
             return_code = process.wait()
             yield f"data: [Process finished with code {return_code}]\n\n"
+
+            if return_code == 0:
+                # Wire Traefik into every <project>_app network so newly
+                # registered domains route without manual network surgery.
+                yield "data: 🔌 Syncing app networks...\n\n"
+                connected, skipped = sync_app_networks()
+                if connected is None:
+                    yield "data: ⚠️ App network sync skipped (Docker unreachable or Traefik not found).\n\n"
+                elif connected:
+                    yield f"data: 🔌 Traefik connected to: {', '.join(connected)}\n\n"
+                else:
+                    yield f"data: 🔗 App networks already synced ({len(skipped)} attached).\n\n"
         finally:
             # If the client disconnected, the generator is closed while the
             # child is still generating. Terminate it BEFORE releasing the

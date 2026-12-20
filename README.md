@@ -196,15 +196,39 @@ make health
 
 ### Networks
 
-Five Docker networks isolate services by risk level:
+Docker networks segment the stack by trust level. The edge compose
+(`docker-compose-edge.yaml`) only references the **global** networks below, so
+it stays identical across hosts — adding an app never requires editing it.
 
-| Network | Purpose | Who's on it |
+| Network | Internal | Who's on it |
 | --------- | --------- | ------------- |
-| `traefik` | Public routing | Traefik, Dashboard, Grafana, Prometheus, Loki, CrowdSec, etc. |
-| `socket-proxy` | Read-only Docker API | Proxy that shields the host socket from Traefik, CrowdSec, Alloy, Dozzle |
-| `socket-proxy-dashboard` | Read/Write Docker API (restricted) | Dedicated proxy for Dashboard soft-restart operations (exec, create, delete) |
-| `anubis-backend` | PoW session cache | Anubis + Redis/Valkey (no outbound internet) |
-| `crowdsec-backend` | IPS database | CrowdSec + PostgreSQL (completely internal) |
+| `traefik` | no | Edge plane: Traefik, Dashboard (SSO), CrowdSec, error-pages, watchdog |
+| `admin` | no | Privileged panels: Dozzle, phpMyAdmin, FileBrowser, Backrest, Grafana, CrowdSec Web UI |
+| `observability` | no | Telemetry: Prometheus, Loki, Alloy, postgres-exporter, redis-exporter |
+| `socket-proxy` | yes | Read-only Docker API proxy (Traefik, CrowdSec, Alloy) |
+| `socket-proxy-dashboard` | yes | Read/Write Docker API proxy (Dashboard soft-restart) |
+| `anubis` | yes | Anubis + Redis/Valkey |
+| `crowdsec` | yes | CrowdSec + PostgreSQL |
+| `<project>_app` | no | One private network per app project (created by the app's own compose) |
+
+**Per-app networks (`<project>_app`).** Every app project declares its own
+private network named `app` in its `docker-compose.yml`; Docker names it
+`<directory-sanitized>_app` (e.g. `001-airehogarcom_app`). Apps never share a
+network between themselves — the only thing they have in common is that
+Traefik joins each of their networks. Traefik attaches to them via a live
+`docker network connect` performed by `scripts/ensure-networks.sh`
+(idempotent, no downtime), which runs on every start/update/restart cycle.
+
+**Adding an app** requires no changes to any versioned edge file:
+
+1. Deploy the app with the convention: key `app` in its compose `networks`
+   (and a `traefik.enable=true` label, as usual).
+2. Register the domain in the Dashboard (domain manager) and hit *Apply* —
+   the apply flow regenerates the config **and** wires Traefik into the new
+   `<project>_app` network automatically.
+
+Legacy names `anubis-backend` / `crowdsec-backend` were renamed to `anubis` /
+`crowdsec`; `ensure-networks.sh` removes the old networks once they are empty.
 
 ### Configuration Generation
 

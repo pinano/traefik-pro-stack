@@ -43,6 +43,6 @@ networks:
   traefik:
     name: traefik
     external: true
-  anubis-backend:
-    name: anubis-backend
+  anubis:
+    name: anubis
     external: true

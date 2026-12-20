@@ -172,7 +172,7 @@ services:
     image: amir20/dozzle:v11.6.3
     restart: always
     networks:
-      - traefik
+      - admin
       - socket-proxy
     environment:
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -209,6 +209,9 @@ services:
 networks:
   traefik:
     name: traefik
+    external: true
+  admin:
+    name: admin
     external: true
   socket-proxy:
     name: socket-proxy

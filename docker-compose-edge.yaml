@@ -20,7 +20,9 @@ services:
     networks:
       - traefik
       - socket-proxy
-      - anubis-backend
+      - anubis
+      - admin
+      - observability
     sysctls:
       - net.core.somaxconn=4096
       - net.ipv4.tcp_max_syn_backlog=4096
@@ -106,6 +108,12 @@ networks:
   socket-proxy:
     name: socket-proxy
     external: true
-  anubis-backend:
-    name: anubis-backend
+  anubis:
+    name: anubis
+    external: true
+  admin:
+    name: admin
+    external: true
+  observability:
+    name: observability
     external: true
