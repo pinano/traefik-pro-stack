@@ -508,7 +508,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Dashboard isolated from host Docker socket (dedicated proxy) | ✅ Done | `docker-compose-dashboard.yaml`, `utils/system.py` |
 | Buffer size limits (50 MB default) | ✅ Done | `generate-config.py`, `.env.dist` |
 | WriteTimeout aligned with ReadTimeout | ✅ Done | `traefik.yaml.template` |
-| Bearer auth on Prometheus remote_write | ✅ Done | `docker-compose-observability.yaml`, `config.alloy`, `.env.dist` |
+| Bearer auth on Prometheus remote_write | ✅ Done | `docker-compose-observability.yaml`, `config/alloy/config.alloy`, `.env.dist` |
 | Prometheus server-side remote-write auth (bcrypt web config, generated per boot) | ✅ Done | `config/prometheus/web.yml.template`, `scripts/init.d/04-assets.sh`, `docker-compose-observability.yaml` |
 | maxConnsPerHost limit (500) | ✅ Done | `generate-config.py`, `.env.dist` |
 | Retry middleware (2 attempts) | ✅ Done | `generate-config.py` |
