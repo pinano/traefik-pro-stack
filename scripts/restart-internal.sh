@@ -238,8 +238,8 @@ fi
 if [ -f "./config/crowdsec/whitelist.csv" ]; then
     chmod 644 ./config/crowdsec/whitelist.csv 2>/dev/null || true
 fi
-if [ -f "./config/crowdsec/parsers/ip-whitelist.yaml" ]; then
-    chmod 644 ./config/crowdsec/parsers/ip-whitelist.yaml 2>/dev/null || true
+if [ -f "./config/crowdsec/s02-enrich/ip-whitelist.yaml" ]; then
+    chmod 644 ./config/crowdsec/s02-enrich/ip-whitelist.yaml 2>/dev/null || true
 fi
 
 # Match ownership to parent directory (host user)
@@ -268,8 +268,8 @@ if [ -n "$TARGET_UID" ] && [ -n "$TARGET_GID" ]; then
     if [ -f "./config/crowdsec/whitelist.csv" ]; then
         chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/whitelist.csv 2>/dev/null || true
     fi
-    if [ -f "./config/crowdsec/parsers/ip-whitelist.yaml" ]; then
-        chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/parsers/ip-whitelist.yaml 2>/dev/null || true
+    if [ -f "./config/crowdsec/s02-enrich/ip-whitelist.yaml" ]; then
+        chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/s02-enrich/ip-whitelist.yaml 2>/dev/null || true
     fi
 else
     echo "   ⚠️ Could not determine target ownership. Files left as-is."

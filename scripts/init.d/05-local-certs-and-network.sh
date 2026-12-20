@@ -82,7 +82,7 @@ fi
 
 echo ""
 echo "── [4/6] 🌐 Preparing network & security layer ─────────────────────────"
-WHITELIST_FILE="./config/crowdsec/parsers/ip-whitelist.yaml"
+WHITELIST_FILE="./config/crowdsec/s02-enrich/ip-whitelist.yaml"
 
 if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     if [ -f ".venv/bin/python3" ]; then

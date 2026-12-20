@@ -3,7 +3,7 @@
 Unified manager for CrowdSec IP/CIDR whitelist.
 Uses config/crowdsec/whitelist.csv as the single writable source of truth,
 merges read-only CROWDSEC_WHITELIST_IPS from .env and built-in internal ranges,
-renders config/crowdsec/parsers/ip-whitelist.yaml, regenerates Traefik dynamic
+renders config/crowdsec/s02-enrich/ip-whitelist.yaml, regenerates Traefik dynamic
 config, reloads CrowdSec (SIGHUP), and clears active CrowdSec/Redis bans for
 newly whitelisted entries.
 """
@@ -248,7 +248,7 @@ def get_effective_entries(csv_rows: list[dict], env_entries: list[str]) -> list[
 
 
 def render_whitelist_yaml(entries: list[str]) -> str:
-    """Render config/crowdsec/parsers/ip-whitelist.yaml."""
+    """Render config/crowdsec/s02-enrich/ip-whitelist.yaml."""
     ips = list(DEFAULT_IPS)
     cidrs = list(DEFAULT_CIDRS)
     for entry in entries:
@@ -360,12 +360,12 @@ def sync_and_apply(
     reload_only_if_changed: bool = False,
 ) -> int:
     """
-    Sync config/crowdsec/parsers/ip-whitelist.yaml from whitelist.csv + .env,
+    Sync config/crowdsec/s02-enrich/ip-whitelist.yaml from whitelist.csv + .env,
     and optionally regenerate Traefik config, reload CrowdSec, and clear bans.
     """
     env_path = base_dir / ".env"
     csv_path = base_dir / WHITELIST_CSV_REL
-    yaml_path = base_dir / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml"
+    yaml_path = base_dir / "config" / "crowdsec" / "s02-enrich" / "ip-whitelist.yaml"
 
     env_vars = dict(os.environ)
     env_vars.update(read_env_vars(env_path, allow_missing=True))
