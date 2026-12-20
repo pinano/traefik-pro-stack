@@ -205,6 +205,11 @@ document.addEventListener('DOMContentLoaded', () => {
             input.value = val;
             updateDomainField(id, key, val, tr);
 
+            // Redirection ⇄ service coupling (see syncServiceLock)
+            if (key === 'redirection') {
+                syncServiceLock(tr.querySelector('input[data-key="service_name"]'));
+            }
+
             // Reset status on change
             const domainObj = allDomains.find(d => d._id === id);
             if (domainObj) {
@@ -252,6 +257,26 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    // Redirection ⇄ service coupling: a redirection target makes the domain
+    // redirect-only — the service field auto-fills with 'redirect' and locks
+    // until the redirection is cleared.
+    function syncServiceLock(serviceInput) {
+        if (!serviceInput) return;
+        const tr = serviceInput.closest('tr');
+        const redirectionInput = tr ? tr.querySelector('input[data-key="redirection"]') : null;
+        const redirection = redirectionInput ? redirectionInput.value.trim() : '';
+        if (redirection !== '') {
+            // Forced value is a pending change (unsaved UI picks it up):
+            // truth only updates when the row is saved.
+            if (serviceInput.value !== 'redirect') serviceInput.value = 'redirect';
+            serviceInput.readOnly = true;
+            serviceInput.classList.add('service-locked');
+        } else {
+            serviceInput.readOnly = false;
+            serviceInput.classList.remove('service-locked');
+        }
+    }
+
     domainsBody.addEventListener('input', handleTableInput);
     if (systemDomainBody) {
         systemDomainBody.addEventListener('input', handleTableInput);
@@ -260,6 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     domainsBody.addEventListener('focusin', (e) => {
         if (e.target.classList.contains('service-input')) {
+            if (e.target.readOnly) return;  // redirect-locked: nothing to choose
             activeServiceInput = e.target;
             renderGlobalDropdown('');
             updateGlobalDropdownPosition();
@@ -629,6 +655,9 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
 
         if (window.lucide) lucide.createIcons({ root: tr });
+
+        // Apply the redirection ⇄ service coupling on freshly rendered rows
+        syncServiceLock(tr.querySelector('input[data-key="service_name"]'));
 
         if (position === 'top') {
             domainsBody.prepend(tr);
