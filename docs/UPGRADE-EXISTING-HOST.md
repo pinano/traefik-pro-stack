@@ -25,11 +25,14 @@ cd traefik
 git stash list                    # keep a clean working tree
 git pull                          # (or fetch + merge --ff-only)
 cp .env .env.pre-upgrade          # manual backup of the old env
+sudo make net-watcher-install     # one-time: auto-attach edge to new *_app nets
 ```
 
 - Snapshot the host (LXC snapshot or equivalent) — the rollback path assumes
   you can restore it.
 - Note the old release: `git log --oneline -1` before pulling.
+- If the last `make start` showed "🟡 Traefik net watcher not active", the
+  install above is pending. Phase 0 reminds you on every boot either way.
 
 ## 2. Upgrade the edge (apps untouched)
 
