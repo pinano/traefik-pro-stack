@@ -133,3 +133,26 @@ services are disabled (`CROWDSEC_ENABLE=false`,
   aborts cleanly with "is the bouncer enabled?" when the bouncer is off.
 - `DB_BIND_IP=127.0.0.1` also applies locally: tunnels point at the host's
   loopback.
+
+## 7. One-time cleanup: parser dir rename (only if `parsers/` exists)
+
+Commit ec9b4ac renamed the CrowdSec parser dirs to mirror the container
+stage names they feed:
+
+```
+config/crowdsec/parsers/     -> config/crowdsec/s02-enrich/
+config/crowdsec/parsers-s01/ -> config/crowdsec/s01-parse/
+```
+
+`parsers/ip-whitelist.yaml` is generated (gitignored), so `git pull` never
+deletes the old directory — an existing host keeps a stale `parsers/` after
+updating. It is unmounted and harmless, but delete it to avoid confusion:
+
+```bash
+rm -rf config/crowdsec/parsers/        # only if the dir still exists
+make start                             # regenerates s02-enrich/ip-whitelist.yaml
+docker exec stack-crowdsec-1 cscli parsers list | grep -E 'custom'
+# expect: custom/ip-whitelist (s02) and custom/mariadb-logs (s01), both enabled
+```
+
+Fresh hosts cloning the repo never have this directory — nothing to do.
