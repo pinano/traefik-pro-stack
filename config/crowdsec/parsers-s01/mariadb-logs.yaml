@@ -1,0 +1,32 @@
+# =============================================================================
+# custom/mariadb-logs
+# =============================================================================
+# MariaDB writes failed logins as "[Warning] Access denied ..." while the
+# hub's crowdsecurity/mysql-logs only matches the MySQL 8 "[Note]" variant,
+# so every MariaDB line stayed unparsed and crowdsecurity/mysql-bf never
+# fired. This parser fills that gap for <project>-db containers (acquired
+# with label type: mysql in acquis-base.yaml) and sets the same fields
+# (log_type/source_ip/user/StrTime) as the hub parser, so both coexist.
+# NOTE: this file is loaded TWICE by docker-compose-security.yaml (s01-parse
+# and s02-enrich) — re-applying the same statics is idempotent.
+# =============================================================================
+
+onsuccess: next_stage
+name: custom/mariadb-logs
+description: "Parse MariaDB 'Access denied' lines ([Warning] level)"
+filter: "evt.Parsed.program == 'mysql'"
+pattern_syntax:
+  MYSQL_ACCESS_DENIED: "Access denied for user '%{DATA:user}'@'%{IP:source_ip}' \\(using password: %{WORD:using_password}\\)"
+nodes:
+  - grok:
+      pattern: "%{TIMESTAMP_ISO8601:time} %{NUMBER} \\[Warning\\]\\s+%{MYSQL_ACCESS_DENIED}"
+      apply_on: message
+statics:
+  - meta: log_type
+    value: mysql_failed_auth
+  - meta: source_ip
+    expression: "evt.Parsed.source_ip"
+  - target: evt.StrTime
+    expression: evt.Parsed.time
+  - meta: user
+    expression: "evt.Parsed.user"

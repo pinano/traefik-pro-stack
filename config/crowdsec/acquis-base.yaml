@@ -25,3 +25,17 @@ labels:
 
 ## NOTE: THE SEPARATOR --- IS REQUIRED BETWEEN THE TWO BLOCKS
 ## NOTE: Do NOT add AppSec config here. It is appended by start.sh when CROWDSEC_APPSEC_ENABLE=true.
+
+---
+
+# --- Database Containers Surveillance (stdout) ---
+# Block 3: MariaDB/MySQL sidecars (<project>-db). Failed logins ("Access
+# denied") feed crowdsecurity/mysql-bf, so a database published beyond
+# loopback gets bruteforce protection at the firewall-bouncer level.
+# Startup lines stay unparsed by design — parsed=0 with no attacks is normal.
+source: docker
+docker_host: "tcp://docker-socket-proxy:2375"
+container_name_regexp:
+ - ".*-db"
+labels:
+  type: mysql

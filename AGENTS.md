@@ -234,6 +234,21 @@ The CrowdSec docker datasource ingests containers from **any** project on the ho
 
 Sidecar sshd lines are labeled `type: sshd` so the hub's `sshd-logs` parser handles the raw `sshd -e` format (no RFC3164 header). Verify a new sidecar with `cscli metrics | grep sftp` — lines parsed must equal lines read (private sources stay whitelisted by design).
 
+#### Database Bruteforce Protection (exposed `<project>-db`)
+
+Databases default to loopback-only publications (host-side dumps keep working) and are acquired via acquis-base.yaml Block 3 (`.*-db`, `type: mysql`). When a database is published beyond loopback, this makes it protected end to end:
+
+1. **Parser**: the hub's `crowdsecurity/mysql-logs` only matches the MySQL 8 `[Note]` variant of `Access denied`; MariaDB emits `[Warning]`. The local parser `parsers-s01/mariadb-logs.yaml` (`custom/mariadb-logs`) fills the gap and sets the same fields (`log_type=mysql_failed_auth`, `source_ip`, `user`).
+2. **Scenario**: `crowdsecurity/mysql-bf` (installed automatically at boot by 06-boot.sh when missing — the collection lives in the persistent data volume).
+3. **Ban**: `firewall-bouncer` drops the attacker IP at the host level; docker NAT preserves real source IPs.
+
+Two load-order gotchas learned the hard way:
+
+- A parser file mounted at **two stages** (s01-parse and s02-enrich) is deduplicated by `name` and the s01 instance gets shadowed — hence the dedicated `parsers-s01/` dir mounted only at `/etc/crowdsec/parsers/s01-parse/custom`.
+- An acquis block missing `source:` makes crowdsec **fatal** at boot (crash loop, edge protection down) — the boot scripts then fail-open, but fix the config first.
+
+Steady state for a quiet database is `read > 0, parsed = 0` (startup lines don't parse; attack lines appear only under attack) — the audit accepts that for the db tier. Verify with `cscli metrics | grep 'docker:/.*-db'`.
+
 #### App Container Recreates and Edge Rediscovery
 
 Traefik's docker provider resolves each app's IP once (at provider start or on docker events). After recreating an app container, if the edge keeps serving 503s for that domain, force rediscovery with either:
@@ -561,7 +576,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Edge runtime invariants in the audit: port publications, exactly-2 bouncer middlewares, bouncers registered | ✅ Done | `scripts/audit.sh` §7 |
 | Edge network purity in the audit: non-stack containers on the shared `traefik` network flagged for `<project>_app` migration (old-schema apps = lateral-movement surface) | ✅ Done | `scripts/audit.sh` §7 |
 | CrowdSec acquisition coverage in the audit: every container matching `container_name_regexp` is cross-checked against `cscli metrics`; `*sftp*` sidecars must set `LOG_STDOUT=true` and parse ~all lines read (read>0 parsed=0 = broken acquisition; absent from metrics right after a restart = OK) | ✅ Done | `scripts/audit.sh` §7 |
-| Database exposure in the audit: containers running known DB engines (mariadb/mysql/postgres/mongo/redis/valkey/...) must publish ports on loopback only (host-side dumps still work) and stay off the edge network; image-based, so no name allowlist can exempt them | ✅ Done | `scripts/audit.sh` §7 |
+| Database exposure in the audit: DB engines must be loopback-only (host dumps keep working) and off the edge network; a DB published beyond loopback is allowed only with full CrowdSec protection (acquisition block + mysql-bf enabled), otherwise FAIL | ✅ Done | `scripts/audit.sh` §7 |
 | Auto-refresh CrowdSec hub on every boot (stale-parser protection for old data volumes; restart only when the hub changed, fail-open offline) | ✅ Done | `scripts/init.d/06-boot.sh` |
 
 ---

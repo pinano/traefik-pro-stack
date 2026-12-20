@@ -255,42 +255,6 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         ok "Only the edge (traefik) publishes non-loopback ports"
     fi
 
-    # --- Database exposure: containers running known database engines must
-    # not publish ports beyond loopback (host/LAN/gateway reachability
-    # bypasses the edge and CrowdSec) nor hang off the shared edge network.
-    # Loopback-only publications stay allowed: host-side dumps/backups and
-    # admin tooling still need them. Image-based selection makes this check
-    # independent from the name-based allowlist of the port rule above.
-    db_list=""
-    db_bad=0
-    for ct in $(docker ps --format '{{.Names}}' 2>/dev/null); do
-        img=$(docker inspect "$ct" --format '{{.Config.Image}}' 2>/dev/null)
-        case "$img" in
-            *mariadb*|*mysql*|*postgres*|*pgsql*|*mongo*|*redis*|*valkey*|*mssql*|*couchdb*|*influx*)
-                case "$img" in *exporter*) continue ;; esac
-                ;;
-            *) continue ;;
-        esac
-        db_list="$db_list
-  $ct ($img)"
-        bad_pub=$(docker port "$ct" 2>/dev/null | grep -vE -- '-> (127\.0\.0\.1|\[::1\]):' || true)
-        if [ -n "$bad_pub" ]; then
-            db_bad=1
-            bad "$ct ($img) publishes ports beyond loopback — reachable from the host LAN/gateway, bypassing the edge and CrowdSec:\n$bad_pub"
-        fi
-        case "$(docker inspect "$ct" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)" in
-            *traefik*)
-                db_bad=1
-                bad "$ct ($img) is attached to the shared edge network 'traefik' — databases belong in app-internal networks only (docs/UPGRADE-EXISTING-HOST.md)"
-                ;;
-        esac
-    done
-    if [ -z "$db_list" ]; then
-        ok "No database containers running — nothing to verify"
-    elif [ "$db_bad" -eq 0 ]; then
-        ok "Database containers verified (loopback-only ports, off the edge network):$db_list"
-    fi
-
     # --- Edge network purity: the shared `traefik` network is stack-only.
     # An app still on the pre-segmentation schema (attached to the edge
     # network) gives a compromised container lateral reach to every other
@@ -319,10 +283,13 @@ $ct"
     # --- CrowdSec acquisition coverage: a container CrowdSec cannot treat is
     # an exposed service running without bruteforce/log protection. The
     # docker acquisition (config/crowdsec/acquis-base.yaml) selects containers
-    # by name regexp; two tiers are audited:
+    # by name regexp; three tiers are audited:
     #   * sidecars named *sftp* (convention: AGENTS.md "Sidecar Log Ingestion
     #     (SFTP and friends)"): must set LOG_STDOUT=true (LSIO images log to
     #     an internal s6-log otherwise) and parse ~all lines read (sshd).
+    #   * databases named *-db: once CrowdSec watches the log (read>0) the
+    #     check passes — startup lines stay unparsed and attack lines appear
+    #     only under attack, so parsed=0 is a normal steady state.
     #   * any other acquisition target (e.g. the edge itself, whose access
     #     log legitimately mixes parsed and non-access lines): must parse
     #     something as soon as lines are read.
@@ -372,7 +339,7 @@ $ct"
                     acq_wait="$acq_wait
   $ct"
                     info "$ct: 0 log lines read yet (LOG_STDOUT=$env_state) — parser health verifiable once traffic flows"
-                elif [ "$parsed_lines" -eq 0 ]; then
+                elif [ "$parsed_lines" -eq 0 ] && case "$ct" in *-db*) false ;; *) true ;; esac; then
                     acq_bad=1
                     warn "$ct: CrowdSec read $read_lines log lines and parsed none — acquisition label/type mismatch or unexpected format (sftp sidecars need type: sshd; see AGENTS.md 'Sidecar Log Ingestion (SFTP and friends)')"
                 elif [ "$parsed_lines" -lt "$read_lines" ] && case "$ct" in *sftp*) true ;; *) false ;; esac; then
@@ -393,6 +360,54 @@ $ct"
         fi
     else
         ok "No containers match the CrowdSec acquisition regexps — nothing to verify"
+    fi
+
+    # --- Database exposure: databases belong on loopback (host-side dumps
+    # and admin tooling keep working). A database published beyond loopback
+    # is acceptable only when CrowdSec ingestion covers it (.*-db block,
+    # type: mysql) AND the mysql-bf scenario is enabled — same model as the
+    # exposed SFTP sidecars. Otherwise it is an unprotected service on the
+    # host LAN/gateway, bypassing the edge.
+    mysql_bf="disabled"
+    if [ -n "$cs_metrics_ct" ] && docker exec "$cs_metrics_ct" cscli scenarios list -o raw 2>/dev/null | grep -q '^crowdsecurity/mysql-bf,enabled'; then
+        mysql_bf="enabled"
+    fi
+    db_list=""
+    db_exposed=""
+    db_bad=0
+    for ct in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+        img=$(docker inspect "$ct" --format '{{.Config.Image}}' 2>/dev/null)
+        case "$img" in
+            *mariadb*|*mysql*|*postgres*|*pgsql*|*mongo*|*redis*|*valkey*|*mssql*|*couchdb*|*influx*)
+                case "$img" in *exporter*) continue ;; esac
+                ;;
+            *) continue ;;
+        esac
+        db_list="$db_list
+  $ct ($img)"
+        bad_pub=$(docker port "$ct" 2>/dev/null | grep -vE -- '-> (127\.0\.0\.1|\[::1\]):' || true)
+        if [ -n "$bad_pub" ]; then
+            if [ "$mysql_bf" != "enabled" ] || ! printf '%s' "$ct" | grep -qE "$acq_regexp"; then
+                db_bad=1
+                bad "$ct ($img) publishes ports beyond loopback without full CrowdSec protection (need .*-db acquisition block + mysql-bf scenario enabled):\n$bad_pub"
+            else
+                db_exposed="$db_exposed
+  $ct ($img): $(echo "$bad_pub" | tr '\n' ' ')"
+            fi
+        fi
+        case "$(docker inspect "$ct" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)" in
+            *traefik*)
+                db_bad=1
+                bad "$ct ($img) is attached to the shared edge network 'traefik' — databases belong in app-internal networks only (docs/UPGRADE-EXISTING-HOST.md)"
+                ;;
+        esac
+    done
+    if [ -z "$db_list" ]; then
+        ok "No database containers running — nothing to verify"
+    elif [ -n "$db_exposed" ]; then
+        warn "Exposed database(s) — confirm intentional; CrowdSec protection (mysql-bf: $mysql_bf) is active:$db_exposed"
+    elif [ "$db_bad" -eq 0 ]; then
+        ok "Database containers verified (loopback-only, off the edge network):$db_list"
     fi
 
     # --- Bouncer middleware invariant: exactly 2 when enabled, none when not.
