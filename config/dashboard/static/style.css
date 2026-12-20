@@ -1158,6 +1158,15 @@ textarea:focus-visible {
     margin: 0.25rem 0;
 }
 
+.dropdown-hint {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.6875rem;
+    font-style: italic;
+    opacity: 0.75;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
 .dropdown-menu::-webkit-scrollbar {
     width: 6px;
 }

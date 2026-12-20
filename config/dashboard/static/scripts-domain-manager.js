@@ -1239,11 +1239,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!activeServiceInput) return;
 
         const filtered = allServices.filter(s => s.toLowerCase().includes(filter.toLowerCase()));
+
+        // A row with a redirection target is redirect-only: no backend service
+        // applies, so the dropdown offers just the 'redirect' pseudo-service
+        // regardless of the typed filter.
+        const row = activeServiceInput.closest('tr');
+        const redirectionInput = row ? row.querySelector('input[data-key="redirection"]') : null;
+        const isRedirectOnly = !!(redirectionInput && redirectionInput.value.trim() !== '');
+        if (isRedirectOnly) {
+            filtered.splice(0, filtered.length, ...SPECIAL_SERVICES);
+        }
         globalDropdown.innerHTML = '';
 
         if (filtered.length === 0) {
             globalDropdown.classList.remove('show');
             return;
+        }
+
+        if (isRedirectOnly) {
+            const hint = document.createElement('div');
+            hint.className = 'dropdown-hint';
+            hint.textContent = 'redirection set — only "redirect" applies';
+            globalDropdown.appendChild(hint);
         }
 
         // Clamp index if filtered list changed
