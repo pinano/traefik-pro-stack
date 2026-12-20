@@ -36,6 +36,7 @@ cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1; }
 trap cleanup EXIT
 
 docker run -d --rm --name "$CONTAINER" \
+    --label DCB-Notifications=none \
     -e MARIADB_ROOT_PASSWORD="$ROOT_PW" \
     "$MARIADB_IMAGE" >/dev/null || { echo "❌ Could not start $MARIADB_IMAGE"; exit 1; }
 

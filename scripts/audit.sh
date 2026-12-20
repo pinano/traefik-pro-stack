@@ -182,7 +182,9 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     latest=$(docker ps --format '{{.Image}}' | grep -E ':(latest)$|^[a-z0-9_/.-]+$' | head -5)
     if [ -n "$latest" ]; then warn "Containers using floating/:latest tags:\n$latest"; else ok "No floating image tags"; fi
 
-    nolimit=$(docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.Memory}}' | awk '$2==0{print $1}' | head -10)
+    # Exclude the audit's own ephemeral curl container (name: audit-curl):
+    # it lives a few seconds inside this audit and has no memory limit by design.
+    nolimit=$(docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.Memory}}' | awk '$2==0{print $1}' | grep -v '/audit-curl' | head -10)
     if [ -n "$nolimit" ]; then warn "Containers without memory limit: $nolimit"; else ok "All running containers have memory limits"; fi
 
     # Resolve the STACK's global socket-proxy via labels (the bare-named
@@ -250,7 +252,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     # --- Bouncer middleware invariant: exactly 2 when enabled, none when not.
     TRAEFIK_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
     if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env; then
-        api=$(docker run --rm --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
+        api=$(docker run --rm --name audit-curl --label DCB-Notifications=none --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
         cs=$(echo "$api" | grep -o '"name":"crowdsec-check[^"]*"' | sort -u)
         cs_count=$(echo "$cs" | wc -l)
         if [ "$cs_count" -eq 2 ] \

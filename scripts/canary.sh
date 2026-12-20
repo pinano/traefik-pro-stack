@@ -113,8 +113,9 @@ EOF
     docker network rm "$NET" "$EXTNET" >/dev/null 2>&1
     docker network create "$NET" >/dev/null 2>&1
     docker network create --subnet 203.0.113.0/24 "$EXTNET" >/dev/null 2>&1
-    docker run -d --rm --name "$WHOAMI" --network "$NET" traefik/whoami >/dev/null || die "whoami failed to start"
+    docker run -d --rm --name "$WHOAMI" --label DCB-Notifications=none --network "$NET" traefik/whoami >/dev/null || die "whoami failed to start"
     docker run -d --name "$CT" \
+        --label DCB-Notifications=none \
         --network "$NET" \
         -p "$HTTP_PORT":80 -p "$API_PORT":8080 \
         -v "$CANARY_DIR/static.yaml":/etc/traefik/traefik.yaml:ro \
@@ -139,7 +140,7 @@ cmd_test() {
     # (The plugin ignores client-supplied X-Forwarded-For, so a host curl would
     # be seen as the gateway IP — trusted — and skip every check.)
     TARGET="http://$EXT_TRAEFIK_IP"
-    docker run -d --rm --name "$PROBE" --network "$EXTNET" --ip "$EXT_PROBE_IP" \
+    docker run -d --rm --name "$PROBE" --label DCB-Notifications=none --network "$EXTNET" --ip "$EXT_PROBE_IP" \
         --entrypoint sleep curlimages/curl:latest 300 >/dev/null \
         || die "probe container failed to start"
 
