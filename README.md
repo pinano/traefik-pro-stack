@@ -35,6 +35,19 @@
 10. [TL;DR — Complete Reference](#tldr--complete-reference)
 11. [License](#license)
 
+### Documentation Map
+
+| Document | For whom / when |
+| :--- | :--- |
+| [`README.md`](README.md) | Start here: what the stack is, setup, operation reference. |
+| [`AGENTS.md`](AGENTS.md) | Deep architecture + change guidelines for assistants and operators. **Read before touching any file.** |
+| [`docs/REPLICATE-NEW-HOST.md`](docs/REPLICATE-NEW-HOST.md) | Deploying the stack on a fresh host. |
+| [`docs/UPGRADE-EXISTING-HOST.md`](docs/UPGRADE-EXISTING-HOST.md) | Zero-downtime upgrade of a pre-segmentation host. |
+| [`docs/CANARY.md`](docs/CANARY.md) | Validating traefik/bouncer plugin upgrades on a disposable edge. |
+| [`docs/SECURITY-AUDIT-CHECKLIST.md`](docs/SECURITY-AUDIT-CHECKLIST.md) | Quarterly security/performance audit methodology. |
+| [`scripts/LXC_DEBIAN_SETUP.md`](scripts/LXC_DEBIAN_SETUP.md) | Host OS preparation (Debian/Proxmox LXC). |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history (CalVer). |
+
 ---
 
 ## What Is This?
@@ -145,14 +158,14 @@ nano domains.csv
 ```
 
 ```csv
-# domain, redirection, docker_service, anubis_subdomain, rate, burst, concurrency
+# domain, redirection, service_name, anubis_subdomain, rate, burst, concurrency
 company.com, , landing-web, , , ,
-www.company.com, company.com, noop, , , ,
+www.company.com, company.com, redirect, , , ,
 crm.company.com, , crm-app, auth, 40, 80, 20
-old-brand.com, https://company.com, noop, , , ,
+old-brand.com, https://company.com, redirect, , , ,
 ```
 
-For redirect-only domains without a backend container, use `noop` (or `redirect` / `ping`). This binds the router to Traefik's internal `ping@internal` service, avoiding missing-container warnings.
+For redirect-only domains without a backend container, use `redirect`. This binds the router to Traefik's internal `ping@internal` service, avoiding missing-container warnings. (`noop`, `none` and `ping` still work in hand-edited CSVs for backward compatibility but are deprecated — the Dashboard rejects them.)
 
 ### Step 3: Launch
 
@@ -213,7 +226,8 @@ it stays identical across hosts — adding an app never requires editing it.
 
 **Per-app networks (`<project>_app`).** Every app project declares its own
 private network named `app` in its `docker-compose.yml`; Docker names it
-`<directory-sanitized>_app` (e.g. `001-airehogarcom_app`). Apps never share a
+`<project>_app` after the app's own compose project name (e.g. `airehogar_app`).
+Apps never share a
 network between themselves — the only thing they have in common is that
 Traefik joins each of their networks. Traefik attaches to them via a live
 `docker network connect` performed by `scripts/ensure-networks.sh`
@@ -258,7 +272,7 @@ Request → [Redirect Regex] → (301/302 if matched)
        → [UA Blacklist Router] → (403 if matched)
        → [CrowdSec Bouncer] → (403 / CAPTCHA if banned)
        → [Buffering] → [Security Headers] → [Error Pages (502-504)]
-       → [Rate Limiter] → [Concurrency Limiter]
+       → [Rate Limiter] → [Concurrency Limiter] → [Retry]
        → [ForwardAuth / Anubis] → (PoW challenge)
        → [Compression] → Backend
 ```
@@ -274,7 +288,7 @@ The stack runs an always-on lightweight Nginx container (`error-pages` in `docke
 - **When it activates automatically**:
   - **Stopped, removed, or unstarted Docker container**: when a backend container disappears, Traefik unloads its primary `router-*` and the per-domain `fallback-*` router (`priority: 1`) automatically takes over, returning HTTP `503 Service Unavailable` with the domain's valid TLS certificate, CrowdSec checks, security headers, and rate limits instead of Traefik's bare `404 page not found`.
   - **Unreachable or timed-out backend (`502`, `503`, `504`)**: on active routers for real backends, the `error-pages` middleware intercepts `502 Bad Gateway`, `503 Service Unavailable`, and `504 Gateway Timeout` responses (including legacy Apache backends) while preserving the original `5xx` status code. *(Note: an application's own `503`, such as WordPress `.maintenance`, is also rendered through this template.)*
-- **What passes through untouched**: application `404` and `500` responses, auth/security status codes (`401`, `403`, `429`), pure `noop` redirects, `media-stream-*` routers, and Dozzle SSE streams.
+- **What passes through untouched**: application `404` and `500` responses, auth/security status codes (`401`, `403`, `429`), redirect-only routers, `media-stream-*` routers, and Dozzle SSE streams.
 - **Customizing the maintenance page**: `config/maintenance/index.html.dist` is the tracked default template. On startup, if `config/maintenance/index.html` does not exist, it is seeded automatically from `.dist` and **never overwritten** afterwards (`config/maintenance/index.html` is gitignored). Edit `config/maintenance/index.html` at any time — Nginx serves it via directory mount with immediate hot-reload; delete it to revert to `.dist`.
 - **Global maintenance mode**: `make maintenance-on` / `make maintenance-off` (`docker-compose-maintenance.yaml`, `priority: 999999`) reuses the same `config/maintenance/index.html` template to put all public domains into maintenance at once while keeping the Dashboard accessible.
 
@@ -296,7 +310,7 @@ Key variables that affect operation:
 | `TRAEFIK_ACME_ENV_TYPE` | `staging` | `staging` (test certs), `production` (real certs), `local` (self-signed) |
 | `TRAEFIK_ACME_EMAIL` | — | Let's Encrypt notification email |
 | `CROWDSEC_ENABLE` | `true` | Master switch for the firewall |
-| `CROWDSEC_BOUNCER_ENABLE` | `true` | In-traefik bouncer plugin. `false` = enforce only via LAPI/UI (plugin can deadlock traefik — keep `false` unless verified) |
+| `CROWDSEC_BOUNCER_ENABLE` | `false` | In-traefik bouncer plugin. `false` = enforce only via host firewall bouncer + LAPI/UI. Set `true` only after the first boot is stable: the generator pins LAPI/Redis to container IPs resolved at generation time — regenerate config after recreating crowdsec/redis |
 | `CROWDSEC_APPSEC_ENABLE` | `true` | Layer-7 WAF (payload inspection) |
 | `ANUBIS_DIFFICULTY` | `3` | PoW difficulty: 1-2 (instant), 3-4 (recommended), 5 (aggressive) |
 | `TRAEFIK_GLOBAL_RATE_AVG` | `60` | Requests/second per IP |
@@ -353,6 +367,24 @@ make check-updates         # Check for image updates
 make upgrade-postgres      # Upgrade PostgreSQL (no arg: migrates to the tag in the compose file)
 make help                  # Full command list
 ```
+
+### Upgrading images (mandatory workflow)
+
+Never bump an image tag and restart production directly — the CrowdSec bouncer
+runs interpreted by yaegi, and a bad traefik/plugin combination deadlocks the
+whole edge. Always validate on the disposable canary edge first:
+
+```bash
+make check-updates              # 1. discover newer image tags
+# 2. bump the tag in the compose file
+make canary && make canary-test # 3. prove the combination (router/AppSec/CAPTCHA E2E)
+make canary-down                # 4. clean up
+make restart traefik            # 5. deploy to production only after canary passed
+```
+
+See [docs/CANARY.md](docs/CANARY.md). Deploying the whole stack on a **new
+host**: [docs/REPLICATE-NEW-HOST.md](docs/REPLICATE-NEW-HOST.md). Upgrading an
+**existing pre-segmentation host**: [docs/UPGRADE-EXISTING-HOST.md](docs/UPGRADE-EXISTING-HOST.md).
 
 ### Troubleshooting
 
@@ -495,10 +527,10 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `TZ` | General | `Europe/Madrid` | Server timezone. |
 | `PROJECT_NAME` | General | `stack` | Compose project prefix. |
 | `ANUBIS_DIFFICULTY` | Anubis | `3` | PoW difficulty (1-5). |
-| `ANUBIS_CPU_LIMIT` | Anubis | `0.10` | CPU limit per Anubis instance. |
-| `ANUBIS_MEM_LIMIT` | Anubis | `32M` | Memory limit per Anubis instance. |
+| `ANUBIS_CPU_LIMIT` | Anubis | `0.5` | CPU limit per Anubis instance. |
+| `ANUBIS_MEM_LIMIT` | Anubis | `256M` | Memory limit per Anubis instance (≥ 256M recommended in production). |
 | `CROWDSEC_ENABLE` | CrowdSec | `true` | Master firewall switch. |
-| `CROWDSEC_BOUNCER_ENABLE` | CrowdSec | `true` | Traefik bouncer plugin toggle. `false` keeps LAPI/UI running without the in-traefik plugin (recommended: the plugin can deadlock traefik). |
+| `CROWDSEC_BOUNCER_ENABLE` | CrowdSec | `false` | Traefik bouncer plugin toggle. `false` keeps LAPI/UI/firewall-bouncer running without the in-traefik plugin (default; enable after first stable boot). |
 | `CROWDSEC_UPDATE_INTERVAL` | CrowdSec | `15` | LAPI decision refresh interval (seconds). |
 | `CROWDSEC_ENROLLMENT_KEY` | CrowdSec | — | CrowdSec Console enrollment key. |
 | `CROWDSEC_APPSEC_ENABLE` | CrowdSec | `true` | WAF payload inspector toggle. |
@@ -513,7 +545,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `TRAEFIK_TIMEOUT_ACTIVE` | Traefik | `60` | Active read/write timeout (seconds). |
 | `TRAEFIK_TIMEOUT_IDLE` | Traefik | `90` | Idle connection timeout (seconds). |
 | `TRAEFIK_MAX_REQUEST_BODY_BYTES` | Traefik | `52428800` | Max request body buffer (bytes). |
-| `TRAEFIK_MAX_RESPONSE_BODY_BYTES` | Traefik | `52428850` | Max response body buffer (bytes). |
+| `TRAEFIK_MAX_RESPONSE_BODY_BYTES` | Traefik | `52428800` | Max response body buffer (bytes). |
 | `TRAEFIK_MAX_CONNS_PER_HOST` | Traefik | `500` | Max connections to a single backend. |
 | `TRAEFIK_BLOCKED_PATHS` | Traefik | — | Comma-separated paths to block globally. |
 | `TRAEFIK_BAD_USER_AGENTS` | Traefik | — | Comma-separated UA regex patterns to drop. |
@@ -526,12 +558,15 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `TRAEFIK_ACME_ENV_TYPE` | Traefik | `staging` | `production`, `staging`, or `local`. |
 | `TRAEFIK_TLS_BATCH_SIZE` | Traefik | `30` | Max domains per ACME request. |
 | `WATCHDOG_TELEGRAM_BOT_TOKEN` | Watchdog | — | Telegram bot token for alerts. |
+| `WATCHDOG_ENABLE` | Watchdog | `true` | Master switch for the watchdog container (`false` in local dev). |
 | `WATCHDOG_TELEGRAM_RECIPIENT_ID` | Watchdog | — | Telegram chat/group ID. |
 | `WATCHDOG_CERT_DAYS_WARNING` | Watchdog | `10` | Cert expiry warning threshold (days). |
 | `WATCHDOG_DNS_CHECK_INTERVAL` | Watchdog | `21600` | DNS check interval (seconds). |
 | `WATCHDOG_CROWDSEC_CHECK_INTERVAL` | Watchdog | `3600` | CrowdSec health check interval. |
 | `WATCHDOG_SYSTEM_CHECK_INTERVAL` | Watchdog | `300` | Host resource check interval. |
-| `WATCHDOG_TRAEFIK_CHECK_INTERVAL` | Watchdog | `300` | Config drift check interval. |
+| `WATCHDOG_TRAEFIK_CHECK_INTERVAL` | Watchdog | `300` | Traefik config-drift check interval. |
+| `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` | Watchdog | `3` | Consecutive unhealthy healthchecks before the watchdog auto-restarts Traefik. |
+| `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` | Watchdog | `3600` | Minimum seconds between watchdog Traefik auto-restarts. |
 | `PROMETHEUS_RETENTION_DAYS` | Telemetry | `15` | Metrics retention. |
 | `PROMETHEUS_MEM_LIMIT` | Telemetry | `1G` | Prometheus RAM limit. |
 | `PROMETHEUS_REMOTE_WRITE_TOKEN` | Telemetry | (auto) | Bearer token for Alloy → Prometheus auth. |
@@ -624,18 +659,18 @@ Never edit these manually in `.env`:
 | `dashboard` | `5000` | None | `traefik` | Flask admin + SSO auth-check |
 | `crowdsec-lapi` | `8080` | `127.0.0.1:8090` | `traefik` | CrowdSec Local API (host-accessible for firewall bouncer) |
 | `crowdsec-appsec` | `7422` | None | `traefik` | Inline WAF listener |
-| `crowdsec-db` | `5432` | None | `crowdsec-backend` (internal) | PostgreSQL backend |
+| `crowdsec-db` | `5432` | None | `crowdsec` (internal) | PostgreSQL backend |
 | `docker-socket-proxy` | `2375` | None | `socket-proxy` | Read-only Docker API gateway |
 | `docker-socket-proxy-dashboard` | `2375` | None | `socket-proxy-dashboard` | Dashboard orchestration proxy |
-| `redis` | `6379` | None | `anubis-backend` (internal) | Valkey (DB 0: bans, DB 1: PoW sessions) |
-| `grafana` | `3000` | None | `traefik` | Dashboards & alerting |
-| `prometheus` | `9090` | None | `traefik` | Metrics TSDB |
-| `loki` | `3100` | None | `traefik` | Log aggregation |
-| `alloy` | `12345` | None | `traefik` | Log & metric collector |
-| `dozzle` | `8080` | None | `traefik` | Container log viewer |
-| `backrest` | `9898` | None | `traefik` | Backup Web UI (optional) |
-| `phpmyadmin` | `80` | None | `traefik` | Database management UI (optional) |
-| `filebrowser` | `80` | None | `traefik` | Web file manager (optional) |
+| `redis` | `6379` | None | `anubis` (internal) | Valkey (DB 0: CrowdSec ban cache, DB 1: Anubis PoW sessions, DB 2: Dashboard rate limiter) |
+| `grafana` | `3000` | None | `admin` + `observability` | Dashboards & alerting |
+| `prometheus` | `9090` | None | `observability` | Metrics TSDB |
+| `loki` | `3100` | None | `observability` | Log aggregation |
+| `alloy` | `12345` | None | `observability` + `socket-proxy` | Log & metric collector |
+| `dozzle` | `8080` | None | `admin` + `socket-proxy` | Container log viewer |
+| `backrest` | `9898` | None | `admin` | Backup Web UI (optional) |
+| `phpmyadmin` | `80` | None | `admin` | Database management UI (optional) |
+| `filebrowser` | `80` | None | `admin` | Web file manager (optional) |
 | `apache-host` | `8080` | `8080` | Host | Legacy Apache on host |
 
 ### Architecture Diagrams
@@ -650,32 +685,44 @@ flowchart TD
         DockerLogs["/var/lib/docker/containers/*"]
     end
 
-    subgraph socket_proxy_network ["Network: socket-proxy"]
-        SocketProxy["docker-socket-proxy (Read-Only :2375)"]
+    subgraph socket_proxy_network ["Network: socket-proxy (read-only Docker API)"]
+        SocketProxy["docker-socket-proxy :2375"]
     end
 
     subgraph socket_proxy_dashboard_network ["Network: socket-proxy-dashboard"]
         SocketProxyDash["docker-socket-proxy-dashboard"]
     end
 
-    subgraph traefik_network ["Network: traefik"]
+    subgraph traefik_network ["Network: traefik (edge plane)"]
         Traefik["Traefik v3.x (80 & 443)"]
         Dashboard["Flask Dashboard (5000)"]
         CrowdSec["CrowdSec LAPI (8080)"]
         AppSec["AppSec WAF (7422)"]
-        Alloy["Grafana Alloy"]
-        Loki["Loki (3100)"]
-        Prometheus["Prometheus (9090)"]
-        Grafana["Grafana (3000)"]
-        Dozzle["Dozzle (8080)"]
         Watchdog["Watchdog"]
     end
 
-    subgraph anubis_network ["Network: anubis-backend"]
+    subgraph admin_network ["Network: admin (privileged panels)"]
+        Grafana["Grafana (3000)"]
+        Dozzle["Dozzle (8080)"]
+        Backrest["Backrest (9898)"]
+        CrowdSecUI["CrowdSec Web UI"]
+    end
+
+    subgraph observability_network ["Network: observability"]
+        Alloy["Grafana Alloy"]
+        Loki["Loki (3100)"]
+        Prometheus["Prometheus (9090)"]
+    end
+
+    subgraph anubis_network ["Network: anubis"]
         Anubis1["Anubis Instance 1"]
         Anubis2["Anubis Instance 2"]
         RedisBans["Valkey DB 0 (6379)"]
         RedisSessions["Valkey DB 1"]
+    end
+
+    subgraph app_networks ["Networks: <project>_app (one per app)"]
+        App1["App Container"]
     end
 
     Internet["Internet Clients"] -->|80 / 443| Traefik
@@ -688,6 +735,7 @@ flowchart TD
     Traefik -->|Proxy| Dashboard
     Traefik -->|Proxy| Grafana
     Traefik -->|Proxy| ApacheHost
+    Traefik -->|Proxy| App1
     DockerSock -->|Read-Only| SocketProxy
     DockerSock -->|Dashboard Ops| SocketProxyDash
     SocketProxy -->|API| Traefik

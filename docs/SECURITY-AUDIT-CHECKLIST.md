@@ -3,7 +3,7 @@
 Standard methodology to audit this stack periodically (recommended: **quarterly** in production, and **always** before tagging a release or after adding new domains).
 
 > Quick run: `make audit` (automatic checks) + manual review of sections 4-7 of this document.
-> The latest dated report lives in `docs/audits/`.
+> The latest dated report lives in `docs/audits/` (gitignored — host-local, never committed).
 
 ---
 
@@ -23,7 +23,7 @@ Covers: secret file permissions, default credentials, unconfigured tokens, ACME 
 | `config/valkey/valkey-generated.conf` | ≤ 600 (contains `REDIS_PASSWORD`) |
 | `config/crowdsec/config.yaml.local` | ≤ 600 (contains `CROWDSEC_DB_PASSWORD`) |
 | `config/traefik/dynamic-config/routers-generated.yaml` | 644 (contains LAPI key + Redis password — acceptable only on a single-admin host) |
-| `data/filebrowser/filebrowser.db`, `config/crowdsec-web-ui/crowdsec.db` | ≤ 600 (hashes/sessions) |
+| `data/filebrowser/filebrowser.db`, `config/crowdsec-web-ui/cache.db` | ≤ 600 (hashes/sessions; the `-shm`/`-wal` siblings too) |
 
 Also verify: that no new `echo` in `scripts/init.d/` prints secret values; that `generate-config.py` does not write configs again without atomic write.
 
