@@ -291,9 +291,9 @@ $ct"
     #   * sidecars named *sftp* (convention: AGENTS.md "Sidecar Log Ingestion
     #     (SFTP and friends)"): must set LOG_STDOUT=true (LSIO images log to
     #     an internal s6-log otherwise) and parse ~all lines read (sshd).
-    #   * databases named *-db: once CrowdSec watches the log (read>0) the
-    #     check passes — startup lines stay unparsed and attack lines appear
-    #     only under attack, so parsed=0 is a normal steady state.
+    #   * databases named *-db / *-mariadb: once CrowdSec watches the log
+    #     (read>0) the check passes — startup lines stay unparsed and attack
+    #     lines appear only under attack, so parsed=0 is a normal steady state.
     #   * any other acquisition target (e.g. the edge itself, whose access
     #     log legitimately mixes parsed and non-access lines): must parse
     #     something as soon as lines are read.
@@ -343,7 +343,7 @@ $ct"
                     acq_wait="$acq_wait
   $ct"
                     info "$ct: 0 log lines read yet (LOG_STDOUT=$env_state) — parser health verifiable once traffic flows"
-                elif [ "$parsed_lines" -eq 0 ] && case "$ct" in *-db*) false ;; *) true ;; esac; then
+                elif [ "$parsed_lines" -eq 0 ] && case "$ct" in *-db*|*-mariadb*) false ;; *) true ;; esac; then
                     acq_bad=1
                     warn "$ct: CrowdSec read $read_lines log lines and parsed none — acquisition label/type mismatch or unexpected format (sftp sidecars need type: sshd; see AGENTS.md 'Sidecar Log Ingestion (SFTP and friends)')"
                 elif [ "$parsed_lines" -lt "$read_lines" ] && case "$ct" in *sftp*) true ;; *) false ;; esac; then
@@ -368,7 +368,8 @@ $ct"
 
     # --- Database exposure: databases belong on loopback (host-side dumps
     # and admin tooling keep working). A database published beyond loopback
-    # is acceptable only when CrowdSec ingestion covers it (.*-db block,
+    # is acceptable only when CrowdSec ingestion covers it (the
+    # container_name_regexp acquis block,
     # type: mysql) AND the mysql-bf scenario is enabled — same model as the
     # exposed SFTP sidecars. Otherwise it is an unprotected service on the
     # host LAN/gateway, bypassing the edge.
