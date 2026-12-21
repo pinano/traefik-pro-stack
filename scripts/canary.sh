@@ -130,14 +130,14 @@ EOF
     docker network create "$NET" >/dev/null 2>&1
     docker network create --subnet 203.0.113.0/24 "$EXTNET" >/dev/null 2>&1
     docker run -d --rm --name "$WHOAMI" --label DCB-Notifications=none --network "$NET" traefik/whoami >/dev/null || die "whoami failed to start"
-    docker run -d --name "$CT" \
+    docker create --name "$CT" \
         --label DCB-Notifications=none \
         --network "$NET" \
         -p "$HTTP_PORT":80 -p "$API_PORT":8080 \
         -v "$CANARY_DIR/static.yaml":/etc/traefik/traefik.yaml:ro \
         -v "$CANARY_DIR/dynamic.yaml":/etc/traefik/dynamic/dynamic.yaml:ro \
         -v "$PWD/config/traefik/captcha.html":/captcha.html:ro \
-        "$IMAGE" >/dev/null || die "canary traefik failed to start"
+        "$IMAGE" >/dev/null || die "canary traefik failed to create"
 
     # Join the isolated networks so the pinned LAPI/AppSec/Redis IPs are
     # reachable, plus the untrusted source network the probes will come from.
@@ -168,6 +168,10 @@ EOF
         fi
     done
     docker network connect --ip "$EXT_TRAEFIK_IP" "$EXTNET" "$CT" >/dev/null 2>&1
+    # Start only after every network is attached: if the edge boots before its
+    # LAPI/Redis networks are joined, the bouncer's first connections fail and
+    # the cache stays marked unreachable (the captcha probe then 403s).
+    docker start "$CT" >/dev/null || die "canary traefik failed to start"
 
     echo "✅ Canary up: http://127.0.0.1:$HTTP_PORT (Host: canary.local) — API: :$API_PORT"
     echo "   Validate with: ./scripts/canary.sh test"
