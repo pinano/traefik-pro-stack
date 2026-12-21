@@ -1,3 +1,15 @@
+## v2026.12.21.1 (2026-12-21)
+
+- ci(build-traefik): fix invalid paths + paths-ignore combo (8f0e683)
+- fix(portability): macOS-safe lock base and POSIX-ERE greps (14cbabe)
+- build(dockerfile): pin base images by multi-arch digest (cda8059)
+- ci(build-traefik): skip markdown-only changes (1bc58fb)
+- fix(start): serialize stack deployments with the shared /run/lock mutex (ff656c3)
+- fix(update): don't print an empty current tag in the briefing header (8c85e3b)
+- feat(check-updates): per-case guidance — edge state scan + versions.conf sync (da0a3b8)
+- feat(update): brief the release content before applying (0bf5a24)
+- docs: document the compiled-edge upgrade + release cycle (677a59f)
+
 ## v2026.12.21 (2026-12-21)
 
 - chore(deps): bump anubis v1.29.1, dozzle v11.6.4, crowdsec-web-ui 2026.12.11 (d966881)
