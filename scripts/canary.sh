@@ -139,10 +139,33 @@ EOF
         -v "$PWD/config/traefik/captcha.html":/captcha.html:ro \
         "$IMAGE" >/dev/null || die "canary traefik failed to start"
 
-    # Join the isolated networks so the pinned LAPI/Redis IPs are reachable,
-    # plus the untrusted source network the probes will come from
+    # Join the isolated networks so the pinned LAPI/AppSec/Redis IPs are
+    # reachable, plus the untrusted source network the probes will come from.
+    # The generated config pins container IPs resolved at generation time and
+    # they may live on different networks per host: resolve which network
+    # holds each pinned IP instead of hardcoding network names. A pinned IP
+    # in no network means config drift (stale generation) — say so.
+    ip_in_net() {
+        python3 -c "import sys,ipaddress; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)" "$1" "$2" 2>/dev/null
+    }
+    connect_net() { docker network connect "$1" "$CT" >/dev/null 2>&1 || true; }
     for net in crowdsec anubis; do
-        docker network connect "$net" "$CT" >/dev/null 2>&1
+        connect_net "$net"
+    done
+    for ip in $(grep -oE '(crowdsecLapiHost|crowdsecAppsecHost|redisCacheHost): [0-9.]+' "$CANARY_DIR/dynamic.yaml" | awk '{print $2}' | cut -d: -f1 | sort -u); do
+        holder=$(docker network ls --format '{{.Name}}' | while read -r net; do
+            for subnet in $(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null); do
+                if ip_in_net "$ip" "$subnet"; then
+                    echo "$net"
+                    break
+                fi
+            done
+        done | head -1)
+        if [ -n "$holder" ]; then
+            connect_net "$holder"
+        else
+            echo "⚠️  Pinned endpoint $ip is not in any docker network — the generated config on this host may be stale (regenerate with 'make start' and re-run the canary)."
+        fi
     done
     docker network connect --ip "$EXT_TRAEFIK_IP" "$EXTNET" "$CT" >/dev/null 2>&1
 
@@ -223,6 +246,11 @@ cmd_test() {
         echo "$CAPTCHA" | head -3
         echo "🚨 canary-traefik bouncer errors (last 3 min):"
         docker logs "$CT" --since 3m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
+        if docker logs "$CT" --since 3m 2>&1 | grep -q 'redisUnreachable=true'; then
+            echo "🚨 hint: the bouncer cannot reach the Redis pinned in redisCacheHost — the captcha flow needs it."
+            echo "        Compare redisCacheHost in config/traefik/dynamic-config/routers-generated.yaml with the live redis container IP on this host:"
+            echo "        if they differ, the config is stale — regenerate ('make start') and re-run this canary."
+        fi
         echo "🚨 decision state at probe time matters: re-run manually if empty"
         docker rm -f "$PROBE" >/dev/null 2>&1
         exit 1
