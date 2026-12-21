@@ -289,6 +289,12 @@ cmd_test() {
         echo "$CAPTCHA" | head -3
         echo "🚨 decisions still active on the probe IP (a ban outranks the captcha):"
         docker exec "$CS_CONTAINER" cscli decisions list -i "$EXT_PROBE_IP" 2>&1 | head -8
+        echo "🚨 alerts on the probe IP (AppSec may feed ban profiles):"
+        docker exec "$CS_CONTAINER" cscli alerts list -i "$EXT_PROBE_IP" --limit 5 2>&1 | head -12
+        echo "🚨 probe repeat with headers (shows which component answers):"
+        docker exec "$PROBE" curl -s -D - -o /dev/null -m 10 "$TARGET/" 2>/dev/null | head -12
+        echo "🚨 canary-traefik full log (last 40 lines — startup config + request handling):"
+        docker logs "$CT" 2>&1 | tail -40
         echo "🚨 canary-traefik bouncer errors (last 3 min):"
         docker logs "$CT" --since 3m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
         if docker logs "$CT" --since 3m 2>&1 | grep -q 'redisUnreachable=true'; then
