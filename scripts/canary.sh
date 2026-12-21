@@ -145,6 +145,14 @@ with open(os.path.join(outdir, 'static.yaml'), 'w') as f:
 print("🔧 Canary config written (middleware + plugin version extracted from prod)")
 EOF
 
+    # Isolate the canary's cache from prod's: prod bouncers share the same
+    # Redis DB, and whichever instance holds the update lease ingests the
+    # canary's test decision into the shared cache — a prod instance with a
+    # broken captcha client would cache a ban for the probe IP. DB 1 belongs
+    # to the canary alone, so only its own (full-featured) middleware decides.
+    sed -i "s/redisCacheDatabase: '0'/redisCacheDatabase: '1'/" "$CANARY_DIR/dynamic.yaml"
+    echo "🗄️  canary cache isolated in Redis DB 1 (prod keeps DB 0)"
+
     # 3. Clean leftover containers/network (keep CANARY_DIR — configs already
     # written), then build
     docker rm -f "$CT" "$WHOAMI" "$PROBE" >/dev/null 2>&1
