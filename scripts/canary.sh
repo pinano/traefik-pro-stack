@@ -141,10 +141,6 @@ if not compiled:
     if not plugin:
         sys.exit(3)
     canary_st['experimental'] = {'plugins': {'crowdsec': plugin}}
-with open(os.path.join(outdir, 'dynamic.yaml'), 'w') as f:
-    yaml.safe_dump(canary_dyn, f, sort_keys=False)
-with open(os.path.join(outdir, 'static.yaml'), 'w') as f:
-    yaml.safe_dump(canary_st, f, sort_keys=False)
 # Isolate the canary's cache from prod's: prod bouncers share the same
 # Redis DB, and whichever instance holds the update lease ingests the
 # canary's test decision into the shared cache — a prod instance with a
@@ -182,7 +178,7 @@ EOF
     # holds each pinned IP instead of hardcoding network names. A pinned IP
     # in no network means config drift (stale generation) — say so.
     ip_in_net() {
-        python3 -c "import sys,ipaddress; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)" "$1" "$2" 2>/dev/null
+        "$PY" -c "import sys,ipaddress; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)" "$1" "$2" 2>/dev/null
     }
     connect_net() { docker network connect "$1" "$CT" >/dev/null 2>&1 || true; }
     for net in crowdsec anubis; do
@@ -279,6 +275,7 @@ cmd_test() {
     else
     echo "⏳ CAPTCHA E2E: adding captcha decision for $EXT_PROBE_IP..."
     CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
+    [ -n "$CS_CONTAINER" ] || die "no crowdsec LAPI container running — captcha E2E needs it"
     # Clean slate: the /.env AppSec probe above can feed alerts that a local
     # profile turns into ban decisions on the probe IP, and any ban outranks
     # the captcha decision (the Security Check page would never be served).
@@ -309,14 +306,15 @@ cmd_test() {
         docker exec "$PROBE" curl -s -D - -o /dev/null -m 10 "$TARGET/" 2>/dev/null | head -12
         echo "🚨 Redis cache value for the probe IP in DB 1 (t=banned, f=not-banned, c=captcha):"
         PW=$(grep -m1 'redisCachePassword:' "$CANARY_DIR/dynamic.yaml" | awk '{print $2}')
-        docker exec stack-redis-1 redis-cli -n 1 -a "$PW" GET "$EXT_PROBE_IP" 2>/dev/null | tail -1
+        REDIS_CT=$(docker ps --format '{{.Names}}' | grep -E '(redis|valkey)-1$' | head -1)
+        docker exec "$REDIS_CT" redis-cli -n 1 -a "$PW" GET "$EXT_PROBE_IP" 2>/dev/null | tail -1
         echo "🚨 captcha config the canary extracted from prod:"
         grep -E 'captchaProvider|captchaSiteKey|captchaSecretKey' "$CANARY_DIR/dynamic.yaml" | sed 's/\(Key: ....\).*/\1…/' | head -6
         echo "🚨 canary-traefik full log (last 40 lines — startup config + request handling):"
         docker logs "$CT" 2>&1 | tail -40
         echo "🚨 canary-traefik bouncer errors (last 3 min):"
-        docker logs "$CT" --since 3m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
-        if docker logs "$CT" --since 3m 2>&1 | grep -q 'redisUnreachable=true'; then
+        docker logs "$CT" --since 10m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
+        if docker logs "$CT" --since 10m 2>&1 | grep -q 'redisUnreachable=true'; then
             echo "🚨 hint: the bouncer cannot reach the Redis pinned in redisCacheHost — the captcha flow needs it."
             echo "        Compare redisCacheHost in config/traefik/dynamic-config/routers-generated.yaml with the live redis container IP on this host:"
             echo "        if they differ, the config is stale — regenerate ('make start') and re-run this canary."
