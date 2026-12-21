@@ -22,8 +22,10 @@ on:
     paths:
       - 'traefik-build/**'
       - '.github/workflows/build-traefik.yml'
-    paths-ignore:
-      - '**.md'
+      # GitHub rejects paths + paths-ignore on the same event ("you may only
+      # define one of ..."), so markdown exclusion is a negated pattern here:
+      # README.md edits no longer trigger a full two-arch build.
+      - '!**.md'
 
 permissions:
   contents: read
