@@ -42,6 +42,21 @@ def parse_version(tag):
     suffix = parts[4] if parts[4] is not None else ""
     return (major, minor, patch, build, suffix, tag)
 
+def suffix_sort_key(suffix):
+    """
+    Numeric-aware sort key for a base-distribution suffix, so CVE-driven base
+    rebuilds rank as newer: 'alpine3.24' -> (3, 24), 'alpine3.9' -> (3, 9),
+    'slim' -> (). Numeric parsing keeps alpine3.9 < alpine3.24 (string compare
+    would not).
+    """
+    if not suffix:
+        return ()
+    return tuple(int(n) for n in re.findall(r'\d+', suffix))
+
+def version_sort_key(parsed):
+    """Full sortable key: semver components first, then the base suffix."""
+    return (parsed[0], parsed[1], parsed[2], parsed[3], suffix_sort_key(parsed[4]))
+
 def is_prerelease(suffix):
     """
     Detects if a suffix represents a pre-release version or CI/nightly build
@@ -239,16 +254,13 @@ def get_latest_version(image_str):
         return None, "No matching flavor tags found"
         
     # Sort candidates (highest version first)
-    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    candidates.sort(key=version_sort_key, reverse=True)
     
     latest_parsed = candidates[0]
     latest_tag = latest_parsed[5]
     
     # Check if latest version is strictly greater than current version
-    is_newer = (latest_parsed[0] > current_parsed[0]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] > current_parsed[1]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] == current_parsed[1] and latest_parsed[2] > current_parsed[2]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] == current_parsed[1] and latest_parsed[2] == current_parsed[2] and latest_parsed[3] > current_parsed[3])
+    is_newer = version_sort_key(latest_parsed) > version_sort_key(current_parsed)
                
     if is_newer:
         return latest_tag, None
@@ -318,15 +330,12 @@ def get_latest_plugin_version(module_name, current_tag):
     if not candidates:
         return None, "No compatible tags found"
         
-    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    candidates.sort(key=version_sort_key, reverse=True)
     
     latest_parsed = candidates[0]
     latest_tag = latest_parsed[5]
     
-    is_newer = (latest_parsed[0] > current_parsed[0]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] > current_parsed[1]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] == current_parsed[1] and latest_parsed[2] > current_parsed[2]) or \
-               (latest_parsed[0] == current_parsed[0] and latest_parsed[1] == current_parsed[1] and latest_parsed[2] == current_parsed[2] and latest_parsed[3] > current_parsed[3])
+    is_newer = version_sort_key(latest_parsed) > version_sort_key(current_parsed)
                
     if is_newer:
         return latest_tag, None
@@ -407,10 +416,9 @@ def newer_tag(tags, current_tag):
     candidates = [parse_version(t) for t in tags if is_same_flavor(current_parsed, t)]
     if not candidates:
         return None
-    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    candidates.sort(key=version_sort_key, reverse=True)
     latest_parsed = candidates[0]
-    if (latest_parsed[0], latest_parsed[1], latest_parsed[2], latest_parsed[3]) <= \
-       (current_parsed[0], current_parsed[1], current_parsed[2], current_parsed[3]):
+    if version_sort_key(latest_parsed) <= version_sort_key(current_parsed):
         return None
     return latest_parsed[5]
 
