@@ -1028,21 +1028,26 @@ def generate_configs():
         # incident of 2026-12-19/20, confirmed with goroutine dumps). The
         # other trigger — DNS resolution inside the interpreted redis client
         # — is already removed by pinning IPs above. With IPs pinned, 2
-        # concurrent instances are verified working in production; keep the
-        # number of key sets small and prefer unifying captcha keys per host
-        # when possible.
+        # concurrent instances are verified working in production.
+        #
+        # Multiple key sets are BY DESIGN on multi-client hosts: each client
+        # supplies its own captcha keys for its own domains. Do not suggest
+        # unifying them — the compiled edge (traefik-build/) exists precisely
+        # to run many concurrent plugin instances safely.
         if len(_captcha_sets) > 1:
             if "traefik-compiled" in os.getenv("TRAEFIK_IMAGE", ""):
-                hint = ("the compiled edge has no yaegi interpreter, so the "
-                        "concurrency deadlock does not apply")
+                print(
+                    f"    ℹ️ {len(_captcha_sets)} distinct captcha key sets → "
+                    f"{len(_captcha_sets) * 2 + 2} bouncer middlewares "
+                    f"(per-client keys; fully supported on the compiled edge)."
+                )
             else:
-                hint = ("every extra concurrent plugin instance increases "
-                        "yaegi deadlock risk")
-            print(
-                f"    ⚠️ {len(_captcha_sets)} distinct captcha key sets → "
-                f"{len(_captcha_sets) * 2 + 2} bouncer middlewares ({hint}) — "
-                f"prefer unifying the captcha keys per host."
-            )
+                print(
+                    f"    ⚠️ {len(_captcha_sets)} distinct captcha key sets → "
+                    f"{len(_captcha_sets) * 2 + 2} bouncer middlewares. "
+                    f"Concurrent plugin instances risk deadlock under yaegi — "
+                    f"the compiled edge (traefik-build/) removes this constraint."
+                )
 
         if not _captcha_sets:
             # No captcha configured anywhere: emit the plain ban-only pair so
