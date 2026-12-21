@@ -164,7 +164,13 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     # Instead we add first: a fresh key registers immediately; an unchanged key
     # is detected via a fingerprint file and left untouched; only a mismatching
     # key is rotated (delete → add), when the old entry is already stale.
-    KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | sha256sum | awk '{print $1}')
+    # Portability: sha256sum is GNU-only; macOS ships shasum instead
+    # (same pattern as generate_hash in 02-credentials.sh).
+    if command -v sha256sum >/dev/null 2>&1; then
+        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | sha256sum | awk '{print $1}')
+    else
+        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | shasum -a 256 | awk '{print $1}')
+    fi
     FINGERPRINT_FILE="./.bouncer_key.fingerprint"
     STORED_FINGERPRINT=$(cat "$FINGERPRINT_FILE" 2>/dev/null || true)
 
