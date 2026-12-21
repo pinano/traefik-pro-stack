@@ -79,9 +79,23 @@ import os, sys, yaml
 outdir = sys.argv[1]
 with open('config/traefik/dynamic-config/routers-generated.yaml') as f:
     dyn = yaml.safe_load(f)
-mw = (dyn.get('http', {}) or {}).get('middlewares', {}).get('crowdsec-check')
-if not mw:
+mws = (dyn.get('http', {}) or {}).get('middlewares', {})
+def has_captcha(m):
+    return 'captchaProvider' in ((m.get('plugin') or {}).get('crowdsec') or {})
+mw = mws.get('crowdsec-check')
+if mw is not None and not has_captcha(mw):
+    # Hosts with several captcha key sets emit the unsuffixed pair ban-only;
+    # the captcha flow can only be validated through a captcha-enabled
+    # instance, so borrow one of them (the canary renames it crowdsec-check).
+    for name, candidate in sorted(mws.items()):
+        if name.startswith('crowdsec-check') and has_captcha(candidate):
+            print(f"🔧 plain crowdsec-check is ban-only on this host — validating captcha via '{name}'")
+            mw = candidate
+            break
+if mw is None:
     sys.exit(2)
+if has_captcha(mw):
+    open(os.path.join(outdir, 'captcha-enabled'), 'w').close()
 with open('config/traefik/traefik-generated.yaml') as f:
     st = yaml.safe_load(f)
 compiled = os.getenv('CANARY_COMPILED') == '1'
@@ -230,6 +244,13 @@ cmd_test() {
         exit 1
     fi
 
+    # The captcha E2E only applies when the extracted middleware actually has
+    # a captcha provider (hosts with several captcha key sets emit the
+    # unsuffixed crowdsec-check ban-only; the extraction borrows a captcha
+    # instance in that case and leaves the flag file behind).
+    if [ ! -f "$CANARY_DIR/captcha-enabled" ]; then
+        echo "⏭️  CAPTCHA E2E skipped: no captcha-enabled bouncer middleware on this host"
+    else
     echo "⏳ CAPTCHA E2E: adding captcha decision for $EXT_PROBE_IP..."
     CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
     docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test >/dev/null 2>&1
@@ -259,6 +280,7 @@ cmd_test() {
         docker rm -f "$PROBE" >/dev/null 2>&1
         exit 1
     fi
+    fi  # end captcha-enabled guard
 
     API_MW=$(curl -s -m 5 "http://127.0.0.1:$API_PORT/api/http/middlewares" 2>/dev/null | grep -o 'crowdsec-check@file' | head -1)
     if [ -n "$API_MW" ]; then
