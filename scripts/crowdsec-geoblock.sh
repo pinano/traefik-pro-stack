@@ -41,6 +41,9 @@ trap cleanup EXIT INT TERM
 progress_bar() {
     local current=$1 total=$2 label="$3"
     local width=40
+    # Zero ranges (e.g. a zone file with only comments or an HTML error page)
+    # would divide by zero below.
+    [ "$total" -gt 0 ] 2>/dev/null || return 0
     local filled=$(( current * width / total ))
     local empty=$(( width - filled ))
     local bar
@@ -141,6 +144,14 @@ for RAW_COUNTRY in "${COUNTRIES[@]}"; do
         echo '#!/bin/sh' > "$TMPSCRIPT"
         while IFS= read -r CIDR; do
             [[ -z "$CIDR" || "$CIDR" == \#* ]] && continue
+            # Validate before embedding in the container-side script: a zone
+            # body fetched over HTTP (error page, compromised CDN) must never
+            # become shell code inside the IPS container.
+            if ! [[ "$CIDR" =~ ^[0-9a-fA-F:/.]+$ ]]; then
+                warn "Skipping non-CIDR line from zone file: ${CIDR:0:40}"
+                FAIL=$((FAIL + 1))
+                continue
+            fi
             echo "cscli decisions add --range '${CIDR}' --reason '${REASON}' --duration '${DURATION}' --type ban" >> "$TMPSCRIPT"
             (( OK++ )) || true
         done < "$GEORANGES"
@@ -150,9 +161,12 @@ for RAW_COUNTRY in "${COUNTRIES[@]}"; do
         # so each line ≈ one processed range.
         DONE=0
         progress_bar 0 "$OK" "banning ranges..."
-        while IFS= read -r _line; do
+        while IFS= read -r line; do
             (( DONE++ )) || true
             progress_bar "$DONE" "$OK" "banning ranges..."
+            case "$line" in
+                *level=error*|*level=fatal*|*"Error:"*) FAIL=$((FAIL + 1)) ;;
+            esac
         done < <(docker exec -i "${CROWDSEC_ID}" sh < "$TMPSCRIPT" 2>&1)
         rm -f "$TMPSCRIPT"
 
