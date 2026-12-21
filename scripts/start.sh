@@ -33,6 +33,34 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 
+# ─── Mutex: one stack operation at a time ───────────────────────────────────
+# Uses the SAME lockfile as restart-internal.sh (dashboard soft-restarts), so
+# a full deployment can never race another 'make start' or a soft-restart on
+# the compose phases (incident 2026-12-21: two concurrent 'make start' runs
+# collided recreating the same container). Exit code 75 (EX_TEMPFAIL) means
+# "skipped: another stack operation is already running".
+LOCK_BASE="${STACK_RESTART_LOCK_DIR:-/run/lock}"
+mkdir -p "$LOCK_BASE" 2>/dev/null || true
+LOCKFILE="${LOCK_BASE}/stack-restart.lock"
+if command -v flock >/dev/null 2>&1; then
+    if ! touch "$LOCKFILE" 2>/dev/null; then
+        echo "❌ Cannot create lock file at $LOCKFILE (permission denied?). Aborting."
+        exit 1
+    fi
+    exec 200>"$LOCKFILE"
+    if ! flock -n 200; then
+        echo "⚠️ Another stack start/restart is already running. Skipping concurrent execution (exit 75)."
+        exit 75
+    fi
+else
+    # macOS bash 3.2 fallback (no flock): mkdir is atomic.
+    STACK_LOCKDIR="${LOCK_BASE}/stack-restart.lockdir"
+    if ! mkdir "$STACK_LOCKDIR" 2>/dev/null; then
+        echo "⚠️ Another stack start/restart is already running. Skipping concurrent execution (exit 75)."
+        exit 75
+    fi
+fi
+
 echo ""
 echo "────────────────────────────────────────────────────────────────────────"
 echo "🚀 DEPLOYMENT STARTING..."
@@ -45,6 +73,10 @@ echo "────────────────────────�
 
 cleanup() {
     set +e
+    # Release the mkdir-based mutex (flock releases automatically on exit).
+    if [ -n "${STACK_LOCKDIR:-}" ]; then
+        rm -rf "${STACK_LOCKDIR}" 2>/dev/null
+    fi
     if [ -t 0 ]; then
         tput cnorm 2>/dev/null || true
         stty echo 2>/dev/null || true
