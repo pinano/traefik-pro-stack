@@ -186,7 +186,15 @@ cmd_test() {
         exit 1
     fi
 
-    APPSEC=$(probe_code "$TARGET/.env")
+    # The bouncer's AppSec hook warms up asynchronously after the edge starts,
+    # and the middleware is fail-open (crowdsecAppsecFailureBlock: false):
+    # requests can slip through with 200 until the hook is active.
+    APPSEC=""
+    for _ in $(seq 1 15); do
+        APPSEC=$(probe_code "$TARGET/.env")
+        [ "$APPSEC" = "403" ] && break
+        sleep 2
+    done
     if [ "$APPSEC" = "403" ]; then
         echo "✅ AppSec probe: 403 on /.env (WAF rules evaluated for the untrusted IP)"
     else
@@ -199,7 +207,14 @@ cmd_test() {
     CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
     docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test >/dev/null 2>&1
     sleep 20   # bouncer stream refresh runs every updateIntervalSeconds (15s)
-    CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 -w '\n[HTTP %{http_code}]' "$TARGET/" 2>/dev/null)
+    # Retry within the 2m decision validity: the captcha hook can also lag a
+    # few seconds behind the stream refresh on a cold edge.
+    CAPTCHA=""
+    for _ in $(seq 1 3); do
+        CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 -w '\n[HTTP %{http_code}]' "$TARGET/" 2>/dev/null)
+        echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check' && break
+        sleep 10
+    done
     docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" -t captcha >/dev/null 2>&1
     if echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check'; then
         echo "✅ CAPTCHA E2E: Security Check page served for the captcha decision"
