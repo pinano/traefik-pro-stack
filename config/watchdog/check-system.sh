@@ -43,10 +43,13 @@ else
 🌐 <b>${SERVER_DOMAIN}</b>
 
 ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+        # Hard timeout + logged failures: a dropped alert must not be silent.
+        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
             -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null
+            --data-urlencode "text=${TEXT}" > /dev/null; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
+        fi
     }
 fi
 

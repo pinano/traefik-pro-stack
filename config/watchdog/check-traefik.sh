@@ -37,10 +37,13 @@ else
 🌐 <b>${SERVER_DOMAIN}</b>
 
 ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+        # Hard timeout + logged failures: a dropped alert must not be silent.
+        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
             -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null
+            --data-urlencode "text=${TEXT}" > /dev/null; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
+        fi
     }
 fi
 
@@ -81,24 +84,28 @@ else
         LAST_RESTART=$(cat "$RESTART_FILE" 2>/dev/null || echo 0)
         NOW=$(date +%s)
 
-        if [ "$COUNT" -ge "$UNHEALTHY_THRESHOLD" ]; then
+        if [ "$UNHEALTHY_THRESHOLD" -gt 0 ] && [ "$COUNT" -ge "$UNHEALTHY_THRESHOLD" ]; then
             if [ $((NOW - LAST_RESTART)) -ge "$RESTART_COOLDOWN" ]; then
                 echo "🔄 Traefik unhealthy x$COUNT — restarting automatically..."
                 docker restart "$CONTAINER_ID" >/dev/null 2>&1
                 echo "$NOW" > "$RESTART_FILE"
                 touch "$RECOVERED_FILE"
                 rm -f "$COUNT_FILE"
+                # A new restart opens a new episode: re-arm the escalation so a
+                # failure after THIS attempt pages again.
+                rm -f "$ESCALATED_FILE"
                 send_telegram "🔄 Traefik llevaba <b>$COUNT chequeos</b> seguidos en estado <b>unhealthy</b> — ejecutado <b>reinicio automático</b>. Vigilando la recuperación..."
             elif [ ! -f "$ESCALATED_FILE" ]; then
                 touch "$ESCALATED_FILE"
                 send_telegram "🚨 Traefik fue reiniciado automáticamente hace menos de 1h y <b>sigue unhealthy</b>. 👉 <b>Intervención manual necesaria</b>: revisa <code>docker logs</code> del contenedor traefik."
             fi
-        else
+        elif [ "$UNHEALTHY_THRESHOLD" -gt 0 ]; then
             echo "⏳ Traefik unhealthy ($COUNT/$UNHEALTHY_THRESHOLD chequeos) — esperando antes de reiniciar."
+        else
+            echo "⏳ Traefik unhealthy ($COUNT consecutive checks) — auto-restart disabled (threshold 0, alert-only)."
         fi
     fi
 fi
-
 # Fetch rawdata from Traefik API (internal port 8080) with retries
 # During startup, Traefik might take a short while to initialize the API provider.
 TRAEFIK_API_URL="http://traefik:8080/api/rawdata"
