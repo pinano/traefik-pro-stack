@@ -3,6 +3,12 @@ import os
 import copy
 import subprocess
 import time
+import urllib.parse
+
+# Set when a write or generation step fails. The script keeps going so it can
+# report every problem at once, but __main__ exits 1 so start.sh aborts
+# instead of booting the stack on a stale or partial config.
+had_errors = False
 
 # Check for virtual environment redirection if dependencies are missing
 try:
@@ -24,7 +30,7 @@ def load_dotenv():
     for path in ['.env', '../.env']:
         if os.path.exists(path):
             try:
-                with open(path, 'r') as f:
+                with open(path, 'r', encoding='utf-8') as f:
                     for line in f:
                         line = line.strip()
                         if not line or line.startswith('#'):
@@ -35,6 +41,10 @@ def load_dotenv():
                             key, val = line.split('=', 1)
                             key = key.strip()
                             val = val.strip()
+                            # Strip inline comments (`KEY=value # note`), but only
+                            # for unquoted values: a quoted value may contain ' #'.
+                            if val and val[0] not in ('"', "'") and ' #' in val:
+                                val = val.split(' #', 1)[0].strip()
                             # Strip quotes if present
                             if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
                                 val = val[1:-1]
@@ -73,7 +83,12 @@ def get_env_safe(key, default=None):
     val = os.getenv(key)
     if val is None:
         return default
-    return val.strip().strip('\'"')
+    val = val.strip().strip('\'"')
+    # A set-but-empty variable must not silently override the default
+    # (`CROWDSEC_ENABLE=` would otherwise disable the whole firewall).
+    if not val:
+        return default
+    return val
 
 CROWDSEC_LAPI_KEY = get_env_safe('CROWDSEC_LAPI_KEY')
 REDIS_PASSWORD = get_env_safe('REDIS_PASSWORD')
@@ -84,7 +99,11 @@ CROWDSEC_ENABLE = get_env_safe('CROWDSEC_ENABLE', 'true').lower() == 'true'
 # 404) depending on LAPI/redis timing. Opt-in only.
 CROWDSEC_BOUNCER_ENABLE = get_env_safe('CROWDSEC_BOUNCER_ENABLE', 'true').lower() == 'true'
 CROWDSEC_APPSEC_ENABLE = get_env_safe('CROWDSEC_APPSEC_ENABLE', 'true').lower() == 'true'
-CROWDSEC_CAPTCHA_GRACE_PERIOD = int(get_env_safe('CROWDSEC_CAPTCHA_GRACE_PERIOD', 3600))
+try:
+    CROWDSEC_CAPTCHA_GRACE_PERIOD = int(get_env_safe('CROWDSEC_CAPTCHA_GRACE_PERIOD', 3600))
+except (TypeError, ValueError):
+    print("    ⚠️ Warning: CROWDSEC_CAPTCHA_GRACE_PERIOD is not a number — using 3600s")
+    CROWDSEC_CAPTCHA_GRACE_PERIOD = 3600
 GRAFANA_ENABLED = get_env_safe('GRAFANA_ENABLED', get_env_safe('GRAFANA_ENABLE', 'true')).lower() == 'true'
 BACKREST_ENABLE = get_env_safe('BACKREST_ENABLE', 'true').lower() == 'true'
 PHPMYADMIN_ENABLE = get_env_safe('PHPMYADMIN_ENABLE', 'true').lower() == 'true'
@@ -109,6 +128,7 @@ def resolve_docker_ip(container: str, network: str, attempts: int = 5, delay: fl
     generation runs). Returns None if the IP never resolves — callers must
     fail loudly instead of pinning hostnames (see the bouncer block).
     """
+    last_error = "no output from docker inspect"
     for attempt in range(1, attempts + 1):
         try:
             result = subprocess.run(
@@ -121,12 +141,20 @@ def resolve_docker_ip(container: str, network: str, attempts: int = 5, delay: fl
             ip = result.stdout.strip()
             if ip:
                 return ip
-        except Exception:
-            pass
+            detail = (result.stderr or '').strip()
+            last_error = (f"docker inspect exited {result.returncode}"
+                          + (f": {detail}" if detail else " (empty output)"))
+        except FileNotFoundError:
+            last_error = "the docker CLI is not installed or not on PATH"
+        except subprocess.TimeoutExpired:
+            last_error = "docker inspect timed out after 10s (daemon unreachable?)"
+        except Exception as e:
+            last_error = f"docker inspect failed: {e}"
         if attempt < attempts:
             print(f"    ⏳ {container}: IP on network '{network}' not resolvable yet "
                   f"(attempt {attempt}/{attempts}) — retrying in {delay:.0f}s")
             time.sleep(delay)
+    print(f"       ↳ Cause: {last_error}")
     return None
 
 
@@ -145,11 +173,19 @@ if os.path.exists(CAPTCHA_KEYS_FILE):
                     site_key = row[2]
                     secret_key = row[3]
                     if provider in ['turnstile', 'recaptcha', 'hcaptcha'] and site_key and secret_key:
+                        if root_dom in captcha_registry:
+                            print(f"    ⚠️ Warning: {CAPTCHA_KEYS_FILE}: duplicate root domain '{root_dom}' — the last row wins.")
                         captcha_registry[root_dom] = {
                             'provider': provider,
                             'site_key': site_key,
                             'secret_key': secret_key
                         }
+                    else:
+                        print(f"    ⚠️ Warning: {CAPTCHA_KEYS_FILE}: row for '{row[0]}' skipped "
+                              f"(provider must be turnstile/recaptcha/hcaptcha and both keys non-empty).")
+                else:
+                    print(f"    ⚠️ Warning: {CAPTCHA_KEYS_FILE}: row '{row[0]}' skipped "
+                          f"(needs 4 columns: root_domain, provider, site_key, secret_key).")
     except Exception as e:
         print(f"    ⚠️ Warning: Error loading {CAPTCHA_KEYS_FILE}: {e}")
 
@@ -191,11 +227,28 @@ BAD_USER_AGENTS_STR = get_env_safe('TRAEFIK_BAD_USER_AGENTS', '')
 # Frame Ancestors (for iframes)
 FRAME_ANCESTORS = get_env_safe('TRAEFIK_FRAME_ANCESTORS', '')
 
+# Constructs that Python's re accepts but Go's RE2 engine (Traefik rule
+# parser) rejects: if these reach the generated config, Traefik silently drops
+# the router. Fail at generation time instead.
+_RE2_UNSUPPORTED_RES = [
+    re.compile(r'(?<!\\)\\[1-9]'),   # backreferences \1..\9
+    re.compile(r'\(\?<[=!]'),        # lookbehind (?<= / (?<!
+    re.compile(r'\(\?='),            # lookahead (?= (RE2 has neither)
+    re.compile(r'\(\?>'),            # atomic groups (?>...)
+    # Possessive quantifiers (*+ ++ ?+ )+). May false-positive inside char
+    # classes ([a*+]), but rejecting a rare valid pattern is safer than
+    # shipping a router Traefik would drop.
+    re.compile(r'(?<!\\)[*+?}]\+'),
+]
+
 def sanitize_regex_pattern(pattern, label="pattern"):
     """
     Sanitizes a user-supplied regex pattern for safe interpolation into Traefik rules.
     - Strips backticks (they break Traefik's rule syntax).
     - Validates the pattern is a compilable regex.
+    - Rejects constructs Python accepts but Go's RE2 engine does not
+      (lookaround, backreferences, atomic/possessive quantifiers): Traefik
+      would silently drop any router whose rule it cannot parse.
     Returns the cleaned pattern or None if invalid.
     """
     if not pattern:
@@ -203,10 +256,15 @@ def sanitize_regex_pattern(pattern, label="pattern"):
     cleaned = pattern.replace('`', '')
     try:
         re.compile(cleaned)
-        return cleaned
     except re.error as e:
         print(f"    ⚠️ Warning: Invalid regex {label} '{pattern}' ignored: {e}")
         return None
+    for rex in _RE2_UNSUPPORTED_RES:
+        if rex.search(cleaned):
+            print(f"    ⚠️ Warning: Regex {label} '{pattern}' ignored: it uses a construct Go's RE2 "
+                  f"engine does not support (lookaround/backreference/possessive quantifier)")
+            return None
+    return cleaned
 
 # Apache Host IP and Port (docker0 bridge on Linux = 172.17.0.1:8080)
 APACHE_HOST_IP   = get_env_safe('APACHE_HOST_IP',   '172.17.0.1')
@@ -287,7 +345,14 @@ BLOCKED_PATHS = [p for p in (sanitize_regex_pattern(pt.strip().strip('"').strip(
 BAD_USER_AGENTS = [p for p in (sanitize_regex_pattern(pt.strip().strip('"').strip("'"), "BAD_USER_AGENTS") for pt in BAD_USER_AGENTS_STR.split(',') if pt.strip()) if p]
 
 # TLS Chunking Limit (Let's Encrypt max is 100)
-TRAEFIK_TLS_BATCH_SIZE = int(get_env_safe('TRAEFIK_TLS_BATCH_SIZE', 30))
+try:
+    TRAEFIK_TLS_BATCH_SIZE = int(get_env_safe('TRAEFIK_TLS_BATCH_SIZE', 30))
+except (TypeError, ValueError):
+    print("    ⚠️ Warning: TRAEFIK_TLS_BATCH_SIZE is not a number — using 30")
+    TRAEFIK_TLS_BATCH_SIZE = 30
+if TRAEFIK_TLS_BATCH_SIZE < 1:
+    print("    ⚠️ Warning: TRAEFIK_TLS_BATCH_SIZE must be >= 1 — using 30")
+    TRAEFIK_TLS_BATCH_SIZE = 30
 
 # CrowdSec & Traefik Settings (with defaults)
 try:
@@ -349,10 +414,22 @@ def get_root_domain(domain):
         return f"{extracted.domain}.{extracted.suffix}"
     return domain
 
+# RFC-1035-ish FQDN: labels of letters/digits/hyphens/underscores, TLD
+# alphabetic >= 2. domains.csv feeds Traefik Host(`...`) rules and
+# sanitize_name() output (router/middleware/Anubis instance names), so
+# anything else (spaces, backticks, braces, @, colons, unicode...) must be
+# rejected at parse time instead of being emitted into the config.
+DOMAIN_FORMAT_RE = re.compile(r'^(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_-])?\.)+[a-z]{2,}$')
+
+# Anubis instance label: becomes part of container names, middleware names and
+# the forwardAuth URL host, so keep it to the same charset as service names.
+ANUBIS_SUB_FORMAT_RE = re.compile(r'^[a-z0-9-]+$')
+
 def sanitize_name(name):
     return name.replace('.', '-').replace('_', '-').lower()
 
 def atomic_write_yaml(data, filepath, header=None):
+    global had_errors
     # Prepare new content in memory
     import io
     import tempfile
@@ -367,7 +444,7 @@ def atomic_write_yaml(data, filepath, header=None):
     if os.path.exists(filepath):
         # We read the existing file to avoid unnecessary mtime updates
         try:
-            with open(filepath, 'r') as f:
+            with open(filepath, 'r', encoding='utf-8') as f:
                 if f.read() == new_content:
                     # No changes, do not touch the file (preserves mtime and doesn't trigger inotify)
                     return
@@ -386,7 +463,9 @@ def atomic_write_yaml(data, filepath, header=None):
     # Create temp file in the same directory to ensure it's on the same partition
     fd, temp_path = tempfile.mkstemp(dir=target_dir or ".", text=True)
     try:
-        with os.fdopen(fd, 'w') as f:
+        # Explicit UTF-8: the locale may not be UTF-8 under cron/systemd, and
+        # the content is not ASCII-safe (CSP headers, unicode domains).
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(new_content)
         
         # Enforce read permissions for all (0o644) so Traefik (non-root) can read it
@@ -399,8 +478,10 @@ def atomic_write_yaml(data, filepath, header=None):
             import errno
             if e.errno == errno.EBUSY:
                 # Fallback to non-atomic write if target is a bind mount
-                with open(filepath, 'w') as f_out:
+                with open(filepath, 'w', encoding='utf-8') as f_out:
                     f_out.write(new_content)
+                    f_out.flush()
+                    os.fsync(f_out.fileno())
                 os.remove(temp_path)
             else:
                 raise
@@ -412,7 +493,9 @@ def atomic_write_yaml(data, filepath, header=None):
             except OSError:
                 pass
         print(f"    ❌ Error writing to {filepath}: {e}")
-        # We don't raise so the script can continue with other files
+        # Don't raise so the remaining files still get written, but fail the
+        # run at the end: a stale/missing generated file must not reach prod.
+        had_errors = True
 
 # Unifies SSL/TLS configuration for any router
 def apply_tls_config(router_conf, domain, domain_to_cert_def):
@@ -564,7 +647,11 @@ def process_router(entry, http_section, domain_to_cert_def):
     # Creates a higher priority router to intercept blocked paths
     if BLOCKED_PATHS:
         path_block_router_name = f"path-blocker-{safe_domain}"
-        paths_rule = " || ".join([f"PathRegexp(`.*{re.escape(p)}.*`)" for p in BLOCKED_PATHS])
+        # Patterns are already validated by sanitize_regex_pattern(); escaping
+        # them here (re.escape) would neutralize them (`^/admin` would match a
+        # literal caret) while .env.dist documents regex support — same
+        # contract as BAD_USER_AGENTS above. Interpolate the validated pattern raw.
+        paths_rule = " || ".join([f"PathRegexp(`.*{p}.*`)" for p in BLOCKED_PATHS])
         http_section['routers'][path_block_router_name] = {
             'rule': f"Host(`{domain}`) && ({paths_rule})",
             'entryPoints': ["websecure"],
@@ -659,6 +746,7 @@ def generate_configs():
     raw_entries = []
     error_count = 0
     seen_domains = set()
+    seen_safe_names = {}  # sanitize_name(domain) -> domain (collision detection)
     stats = {'standard': 0, 'anubis': 0, 'apache': 0}
 
     # Robustly process INPUT_FILE using csv.reader directly on the file stream.
@@ -691,8 +779,11 @@ def generate_configs():
                     error_count += 1
                     continue
 
-                # Skip header row if it's not a real domain
-                if domain.lower() == 'domain' and service.lower() == 'service':
+                # Skip header row: a first cell of exactly 'domain' is the CSV
+                # header whether or not the service column is named 'service'
+                # (hand-written headers use 'docker_service' and would
+                # otherwise be swallowed as an error row).
+                if domain.lower() == 'domain':
                     continue
 
                 # --- Robustness Check: Docker Service Name Format ---
@@ -700,6 +791,36 @@ def generate_configs():
                     print(f"    ❌ Line {line_num}: Error - Service name '{service}' invalid. Use only a-z, 0-9 and hyphens.")
                     error_count += 1
                     continue
+
+                # --- Robustness Check: Domain Syntax ---
+                # A malformed domain would produce a Host(`...`) rule Traefik
+                # silently drops (domain down, no fallback, exit 0) and would
+                # also leak into generated router/middleware names.
+                if not DOMAIN_FORMAT_RE.match(domain.lower()):
+                    print(f"    ❌ Line {line_num}: Error - Domain '{domain}' is not a valid FQDN "
+                          f"(labels of a-z, 0-9, hyphens or underscores, e.g. app.example.com).")
+                    error_count += 1
+                    continue
+
+                # --- Robustness Check: Anubis Subdomain Label ---
+                # Becomes part of container names, middleware names and the
+                # forwardAuth URL: same charset as service names.
+                if anubis_sub and not ANUBIS_SUB_FORMAT_RE.match(anubis_sub):
+                    print(f"    ❌ Line {line_num}: Error - Anubis subdomain '{anubis_sub}' invalid. Use only a-z, 0-9 and hyphens.")
+                    error_count += 1
+                    continue
+
+                # --- Collision Check: distinct domains collapsing to the same
+                # generated name would silently overwrite each other's
+                # routers/middlewares (foo.bar.com vs foo_bar.com).
+                _safe_name = sanitize_name(domain.lower())
+                _prior = seen_safe_names.get(_safe_name)
+                if _prior and _prior != domain.lower():
+                    print(f"    ❌ Line {line_num}: Error - Domain '{domain}' collides with '{_prior}' "
+                          f"(both sanitize to '{_safe_name}'). Rename one of them.")
+                    error_count += 1
+                    continue
+                seen_safe_names[_safe_name] = domain.lower()
 
                 # Duplicate detection: later rows with the same domain
                 # (case-insensitive) silently replace the earlier entry's
@@ -710,17 +831,21 @@ def generate_configs():
                 seen_domains.add(domain_norm)
 
                 extra = {}
-                def get_int(idx):
+                def get_int(idx, label):
                     if len(row) > idx and row[idx]:
-                        try: return int(row[idx])
-                        except ValueError: return None
+                        try:
+                            return int(row[idx])
+                        except ValueError:
+                            print(f"    ⚠️ Line {line_num}: Warning - {label} '{row[idx]}' is not a number; "
+                                  f"the global limits apply to this domain.")
+                            return None
                     return None
 
-                rate = get_int(4)
+                rate = get_int(4, 'rate')
                 if rate: extra['rate'] = rate
-                burst = get_int(5)
+                burst = get_int(5, 'burst')
                 if burst: extra['burst'] = burst
-                concurrency = get_int(6)
+                concurrency = get_int(6, 'concurrency')
                 if concurrency: extra['concurrency'] = concurrency
 
                 raw_entries.append({
@@ -811,6 +936,10 @@ def generate_configs():
     
     if error_count > 0:
         print(f"    ⚠️ Total: {error_count} lines skipped due to errors.")
+        # A skipped row means at least one domain would come up with NO routers
+        # at all (not even the fallback page): a silent per-domain outage.
+        # Fail the run so make start aborts and the operator notices.
+        sys.exit(1)
 
     services = {}
 
@@ -969,6 +1098,12 @@ def generate_configs():
         # the same container IP serves LAPI (:8080), AppSec (:7422) and Redis (:6379).
         pinned_ip = get_env_safe('CROWDSEC_PINNED_IP', '')
         if pinned_ip:
+            try:
+                ipaddress.ip_address(pinned_ip)
+            except ValueError:
+                print(f"    ❌ CROWDSEC_PINNED_IP '{pinned_ip}' is not a valid IP address — a typo here "
+                      f"would pin the bouncer to a bogus host and silently fail-open.")
+                sys.exit(1)
             redis_ip = lapi_ip = pinned_ip
         else:
             redis_ip = resolve_docker_ip(f'{project}-redis-1', 'anubis')
@@ -1561,7 +1696,9 @@ def generate_policy_file():
             policy_data = yaml.safe_load(f)
 
         if REDIS_PASSWORD:
-            policy_data['store']['parameters']['url'] = f"redis://:{REDIS_PASSWORD}@redis:6379/1"
+            # Quote the password: characters like @ : / # would break the URL.
+            quoted = urllib.parse.quote(REDIS_PASSWORD, safe='')
+            policy_data['store']['parameters']['url'] = f"redis://:{quoted}@redis:6379/1"
         else:
             print("   ⚠️ WARN: REDIS_PASSWORD not set. Redis will be exposed.")
             policy_data['store']['parameters']['url'] = "redis://redis:6379/1"
@@ -1570,6 +1707,8 @@ def generate_policy_file():
 
     except Exception as e:
         print(f"   ❌ Error generating policy: {e}")
+        global had_errors
+        had_errors = True
 
 def generate_minified_css():
     import tempfile
@@ -1619,8 +1758,13 @@ def generate_minified_css():
 
     except Exception as e:
         print(f"   ❌ Anubis: Error minifying CSS: {e}")
+        global had_errors
+        had_errors = True
 
 if __name__ == "__main__":
     generate_configs()
     generate_minified_css()
+    if had_errors:
+        print("   🛑 Config generation finished with errors — aborting so the stack is not booted on a stale or partial config.")
+        sys.exit(1)
     generate_policy_file()
