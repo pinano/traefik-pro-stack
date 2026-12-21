@@ -199,13 +199,16 @@ cmd_test() {
     CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
     docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test >/dev/null 2>&1
     sleep 20   # bouncer stream refresh runs every updateIntervalSeconds (15s)
-    CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 "$TARGET/" 2>/dev/null)
+    CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 -w '\n[HTTP %{http_code}]' "$TARGET/" 2>/dev/null)
     docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" -t captcha >/dev/null 2>&1
     if echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check'; then
         echo "✅ CAPTCHA E2E: Security Check page served for the captcha decision"
     else
         echo "🚨 CAPTCHA E2E: expected the Security Check page — got:"
         echo "$CAPTCHA" | head -3
+        echo "🚨 canary-traefik bouncer errors (last 3 min):"
+        docker logs "$CT" --since 3m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
+        echo "🚨 decision state at probe time matters: re-run manually if empty"
         docker rm -f "$PROBE" >/dev/null 2>&1
         exit 1
     fi
