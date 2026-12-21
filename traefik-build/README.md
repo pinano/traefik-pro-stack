@@ -70,11 +70,24 @@ webui). Subsequent runs reuse the docker cache.
 `.github/workflows/build-traefik.yml` builds **linux/amd64 + linux/arm64** with
 GitHub Actions and publishes to `ghcr.io/<owner>/traefik-compiled` when
 `traefik-build/**` changes on main or feat/compiled-traefik (or manually:
-*workflow_dispatch*).
+*workflow_dispatch*). Actions are pinned by commit SHA.
 
-- **Built once** in CI; each host just downloads its architecture.
+- **Built once** in CI; each host just downloads its architecture. The builder
+  stage runs on `BUILDPLATFORM` and cross-compiles (`CGO_ENABLED=0`): no QEMU
+  emulation in the heavy steps.
+- **Nothing ships untested**: a linux/amd64 image is built first, loaded
+  locally and run through the smoke test (`smoke-test/run.sh` now ASSERTS:
+  version line, routers enabled, 403 enforcement, native registration, no
+  yaegi activity). Only after it passes is the multi-arch image pushed.
 - **Trust**: your CI, your audited source, your registry — not a third-party
   artifact.
+- **Tag hygiene**: a `concurrency` group prevents two runs racing on the same
+  tags; every push also publishes an immutable `sha-<commit>` tag and the job
+  summary records the multi-arch digest (the `BuildDate` stamp makes rebuilds
+  of the same version differ, so the digest is the bit-precise reference).
+- **Version sync enforced**: CI fails if `PLUGIN_CROWDSEC_VERSION` in
+  `versions.conf` is not referenced in `traefik.yaml.template` — the compiled
+  runtime and the yaegi runtime must always embed/load the same plugin.
 - **Hosts** (after the first publish; the package is born private and linked to
   the repo):
   ```bash
@@ -92,12 +105,20 @@ cd smoke-test
 ./run.sh local/traefik-compiled:v3.8.3 8099
 ```
 
-Success = `traefik version` reports 3.8.3, the logs show
-`Building natively-compiled plugin (yaegi not involved)`, the `smoke-protected`
-router comes up `enabled`, a request through the bouncer is **enforced** (403,
-live mode fail-closed with the LAPI unreachable), and **zero yaegi mentions**.
+The script ASSERTS its success criteria and exits non-zero on any failure (it
+is CI-gating: the workflow runs it before pushing anything):
+
+- `traefik version` answers with a Version line;
+- every router in the API comes up `enabled`;
+- a request through the bouncer is **enforced** (403, live mode fail-closed
+  with the LAPI unreachable);
+- the logs show `Building natively-compiled plugin (yaegi not involved)`;
+- no real yaegi activity in the logs.
+
 The LAPI is intentionally unreachable; bouncer errors about the LAPI are
 expected — what we verify is native middleware registration and enforcement.
+The API port is bound to **loopback only** (unauthenticated by design; the test
+may run on the edge host itself).
 
 ## Phase 2 — edge swap (do NOT run without explicit go-ahead)
 

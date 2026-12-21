@@ -8,14 +8,17 @@
 # david-garcia-garcia/traefik-with-plugins to a single embedded plugin:
 # no plugins-local tree, no fork vendor dance, no hub-removal patch.
 
-ARG GO_VERSION=1.27
-FROM golang:${GO_VERSION}-alpine AS builder
+ARG GO_VERSION=1.27.5
+# The builder runs on BUILDPLATFORM (native, no QEMU emulation at all): with
+# CGO_ENABLED=0 the Go cross-compile to TARGETARCH is free, and the webui
+# assets are architecture-independent. Only the runtime stage is target-native.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS builder
 
 ARG TRAEFIK_VERSION
 ARG PLUGIN_CROWDSEC_REPO
 ARG PLUGIN_CROWDSEC_VERSION
-# BuildKit sets TARGETARCH to the host platform (amd64/arm64) — the reference
-# project hardcodes amd64 for its CI; we build for the host that runs the image.
+# BuildKit sets TARGETARCH to the target platform (amd64/arm64) even though the
+# builder itself runs on BUILDPLATFORM — GOARCH below does the cross-compile.
 ARG TARGETARCH
 
 RUN set -eux; \
@@ -24,12 +27,16 @@ RUN set -eux; \
     corepack enable
 
 # Work around corepack signature-key rotation failures during yarn download.
+# Trust note: the yarn tarball itself is still hash-checked by the sha512 pin
+# in traefik's webui/package.json (packageManager) — this only skips the
+# rotated-key signature check. Revisit when corepack ships updated keys.
 ENV COREPACK_INTEGRITY_KEYS=0
 
 WORKDIR /build
 RUN set -eux; \
     git clone https://github.com/traefik/traefik.git \
-      --branch "${TRAEFIK_VERSION}" --single-branch --depth 1
+      --branch "${TRAEFIK_VERSION}" --single-branch --depth 1 && \
+    git -C traefik rev-parse HEAD > /tmp/traefik-commit.txt
 
 WORKDIR /build/traefik
 COPY embedded-plugins/ /tmp/embedded-plugins/
@@ -52,7 +59,7 @@ RUN set -eux; \
 # WebUI MUST be built before the binary (embedded via go:embed).
 WORKDIR /build/traefik/webui
 RUN set -eux; \
-    yarn install && yarn build
+    yarn install --immutable && yarn build
 
 WORKDIR /build/traefik
 RUN set -eux; \
@@ -67,7 +74,20 @@ RUN set -eux; \
 FROM alpine:3.25
 RUN apk add --no-cache --no-progress ca-certificates tzdata
 ARG TARGETARCH
-COPY --from=builder /build/traefik/dist/linux/${TARGETARCH}/traefik /traefik
+# Binary at /usr/local/bin/traefik (like the official image): the production
+# compose healthcheck is `test: ["CMD", "traefik", "healthcheck"]`, which
+# resolves the binary via PATH (docker-compose-edge.yaml).
+COPY --from=builder /build/traefik/dist/linux/${TARGETARCH}/traefik /usr/local/bin/traefik
+
+ARG TRAEFIK_VERSION
+ARG TRAEFIK_COMMIT
+LABEL org.opencontainers.image.title="Traefik" \
+      org.opencontainers.image.description="Traefik compiled with the CrowdSec bouncer plugin embedded (no yaegi)" \
+      org.opencontainers.image.version="${TRAEFIK_VERSION}" \
+      org.opencontainers.image.revision="${TRAEFIK_COMMIT}" \
+      org.opencontainers.image.source="https://github.com/traefik/traefik" \
+      org.opencontainers.image.vendor="Traefik Labs"
+
 EXPOSE 80 443
 VOLUME ["/tmp"]
-ENTRYPOINT ["/traefik"]
+ENTRYPOINT ["traefik"]

@@ -33,7 +33,13 @@ var embeddedPlugins = map[string]embeddedPluginDescriptor{
 			return bouncerconfig.New()
 		},
 		callNew: func(ctx context.Context, next http.Handler, config interface{}, name string) (http.Handler, error) {
-			return bouncer.New(ctx, next, config.(*bouncerconfig.Config), name)
+			// Two-value form: a future plugin restructuring its config package
+			// must fail the config build with a clear error, not panic the edge.
+			typed, ok := config.(*bouncerconfig.Config)
+			if !ok {
+				return nil, fmt.Errorf("crowdsec: unexpected config type %T (plugin API changed?)", config)
+			}
+			return bouncer.New(ctx, next, typed, name)
 		},
 	},
 }
