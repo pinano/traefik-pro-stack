@@ -87,6 +87,7 @@ def has_captcha(m):
 def has_appsec(m):
     return cfg(m).get('crowdsecAppsecEnabled') is not False
 mw = mws.get('crowdsec-check')
+mw_name = 'crowdsec-check'
 if mw is not None and not (has_captcha(mw) and has_appsec(mw)):
     # Multi-key hosts emit the unsuffixed pair ban-only, and the -assets pair
     # AppSec-free: neither can validate the full flow. Borrow the first
@@ -97,9 +98,11 @@ if mw is not None and not (has_captcha(mw) and has_appsec(mw)):
         if has_captcha(candidate) and has_appsec(candidate):
             print(f"🔧 plain crowdsec-check is not full-featured on this host — validating via '{name}'")
             mw = candidate
+            mw_name = name
             break
 if mw is None:
     sys.exit(2)
+open(os.path.join(outdir, 'mw-name'), 'w').write(mw_name)
 if has_captcha(mw):
     open(os.path.join(outdir, 'captcha-enabled'), 'w').close()
 if has_appsec(mw):
@@ -304,9 +307,9 @@ cmd_test() {
         docker exec "$CS_CONTAINER" cscli alerts list -i "$EXT_PROBE_IP" --limit 5 2>&1 | head -12
         echo "🚨 probe repeat with headers (shows which component answers):"
         docker exec "$PROBE" curl -s -D - -o /dev/null -m 10 "$TARGET/" 2>/dev/null | head -12
-        echo "🚨 Redis cache value for the probe IP (t=banned, f=not-banned, c=captcha):"
+        echo "🚨 Redis cache value for the probe IP in DB 1 (t=banned, f=not-banned, c=captcha):"
         PW=$(grep -m1 'redisCachePassword:' "$CANARY_DIR/dynamic.yaml" | awk '{print $2}')
-        docker exec stack-redis-1 redis-cli -a "$PW" GET "$EXT_PROBE_IP" 2>/dev/null | tail -1
+        docker exec stack-redis-1 redis-cli -n 1 -a "$PW" GET "$EXT_PROBE_IP" 2>/dev/null | tail -1
         echo "🚨 captcha config the canary extracted from prod:"
         grep -E 'captchaProvider|captchaSiteKey|captchaSecretKey' "$CANARY_DIR/dynamic.yaml" | sed 's/\(Key: ....\).*/\1…/' | head -6
         echo "🚨 canary-traefik full log (last 40 lines — startup config + request handling):"
@@ -324,11 +327,12 @@ cmd_test() {
     fi
     fi  # end captcha-enabled guard
 
-    API_MW=$(curl -s -m 5 "http://127.0.0.1:$API_PORT/api/http/middlewares" 2>/dev/null | grep -o 'crowdsec-check@file' | head -1)
+    MW_NAME=$(cat "$CANARY_DIR/mw-name" 2>/dev/null || echo "crowdsec-check")
+    API_MW=$(curl -s -m 5 "http://127.0.0.1:$API_PORT/api/http/middlewares" 2>/dev/null | grep -o "${MW_NAME}@file" | head -1)
     if [ -n "$API_MW" ]; then
-        echo "✅ API state: crowdsec-check@file instantiated without errors"
+        echo "✅ API state: ${MW_NAME}@file instantiated without errors"
     else
-        echo "🚨 API state: crowdsec middleware not instantiated"
+        echo "🚨 API state: ${MW_NAME} middleware not instantiated"
         docker rm -f "$PROBE" >/dev/null 2>&1
         exit 1
     fi
