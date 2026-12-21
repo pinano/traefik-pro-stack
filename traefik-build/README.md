@@ -124,17 +124,37 @@ expected — what we verify is native middleware registration and enforcement.
 The API port is bound to **loopback only** (unauthenticated by design; the test
 may run on the edge host itself).
 
-## Phase 2 — edge swap (do NOT run without explicit go-ahead)
+## Phase 2 — edge swap (implemented; requires the NEW CI image)
 
-1. **Generator flag** (pending): when the image is the compiled one, omit the
-   `experimental.plugins` block from the static config (if present, traefik
-   would try to download the module via yaegi and fail needlessly). Manual for
-   the experiment.
-2. Swap: in `docker-compose-edge.yaml`, `image: local/traefik-compiled:v3.8.3`
-   (or a tag in `.env`) → `make start` → verify edge + `make audit`.
-3. **Rollback** (always possible): set `image: traefik:v3.8.3` back + restore
-   the `experimental.plugins` block → `make start`. The generated dynamic
-   config does not change in either case (same plugin, same `crowdsec` key).
+1. **Static config**: when `TRAEFIK_IMAGE` contains `traefik-compiled`,
+   `scripts/init.d/04-assets.sh` generates the static config WITHOUT the
+   `experimental.plugins` block (if present, traefik would yaegi-download the
+   same module needlessly at boot).
+2. **Image**: `docker-compose-edge.yaml` uses `image: ${TRAEFIK_IMAGE:-traefik:v3.8.3}`.
+   Set in `.env`:
+   ```bash
+   TRAEFIK_IMAGE=ghcr.io/pinano/traefik-compiled:v3.8.3
+   make start
+   ```
+3. **Canary first** (mandatory workflow): the canary image defaults to prod's
+   running image, but accepts an override — it also omits `experimental.plugins`
+   from the canary static config when the override is a compiled one:
+   ```bash
+   CANARY_IMAGE=ghcr.io/pinano/traefik-compiled:v3.8.3 ./scripts/canary.sh up
+   ./scripts/canary.sh test    # 200 + AppSec 403 + captcha E2E + API state
+   ./scripts/canary.sh down
+   ```
+4. **Rollback** (always possible): `TRAEFIK_IMAGE=traefik:v3.8.3` + `make start`
+   (~8s). The dynamic config does not change in either case (same plugin key).
+
+### Gotcha learned 2026-12-21: image vintage matters
+
+The first swap attempt used the GHCR image built by the **old** pipeline
+(binary at `/traefik`, not in PATH): the edge came up (ENTRYPOINT runs the
+binary directly) but the compose healthcheck (`CMD traefik healthcheck`)
+failed always → watchdog restart loop. Rollback was immediate; the swap must
+only use an image built by the NEW pipeline (binary at `/usr/local/bin/`,
+smoke-gated). Rule: **push the branch, wait for CI green, THEN swap.**
 
 ## Maintenance
 

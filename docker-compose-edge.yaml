@@ -4,7 +4,7 @@ services:
   #  TRAEFIK (Edge Router)
   # ===========================
   traefik:
-    image: traefik:v3.8.3
+    image: ${TRAEFIK_IMAGE:-traefik:v3.8.3}
     restart: always
     depends_on:
       crowdsec:
