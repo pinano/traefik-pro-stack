@@ -32,6 +32,10 @@ fi
 # Run tar
 tar -czf "$BACKUP_FILE" "${EXCLUDES[@]}" .env domains.csv config/ $OPTIONAL_FILES
 
+# The tar embeds secrets (.env, acme.json, captcha_keys.csv, private keys):
+# never leave it world-readable.
+chmod 600 "$BACKUP_FILE"
+
 echo "Success: Backup created at $BACKUP_FILE"
 
 # Clean up backups older than 7 days
