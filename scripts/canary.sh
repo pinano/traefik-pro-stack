@@ -165,7 +165,7 @@ EOF
     docker create --name "$CT" \
         --label DCB-Notifications=none \
         --network "$NET" \
-        -p "$HTTP_PORT":80 -p "$API_PORT":8080 \
+        -p 127.0.0.1:"$HTTP_PORT":80 -p 127.0.0.1:"$API_PORT":8080 \
         -v "$CANARY_DIR/static.yaml":/etc/traefik/traefik.yaml:ro \
         -v "$CANARY_DIR/dynamic.yaml":/etc/traefik/dynamic/dynamic.yaml:ro \
         -v "$PWD/config/traefik/captcha.html":/captcha.html:ro \
