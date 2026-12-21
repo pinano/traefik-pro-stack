@@ -10,6 +10,7 @@ expiration/domain extractors, so neither frontend needs the other's
 dependencies (openssl CLI, tldextract, Docker).
 """
 
+import glob
 import json
 import os
 import shutil
@@ -175,8 +176,12 @@ def apply_prune(acme_path, new_acme_data):
     target_dir = os.path.dirname(acme_path) or '.'
     fd, tmp_path = tempfile.mkstemp(dir=target_dir, suffix='.tmp')
     try:
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(new_acme_data, f, indent=2)
+            f.flush()
+            # Traefik may be stopped right after this: a power loss before
+            # the data hits disk would leave a truncated store.
+            os.fsync(f.fileno())
         os.replace(tmp_path, acme_path)
     except Exception:
         try:
@@ -185,4 +190,15 @@ def apply_prune(acme_path, new_acme_data):
             pass
         raise
     os.chmod(acme_path, 0o600)
+    _prune_old_backups(acme_path)
     return backup_path
+
+
+def _prune_old_backups(acme_path, keep=10):
+    """Keep only the newest `keep` timestamped acme.json backups."""
+    backups = sorted(glob.glob(f"{acme_path}.*.bak"))
+    for old in backups[:-keep]:
+        try:
+            os.unlink(old)
+        except OSError:
+            pass

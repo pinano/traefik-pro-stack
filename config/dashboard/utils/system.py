@@ -161,11 +161,15 @@ def get_ssl_status_map(force_refresh=False):
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, path):
-        super().__init__('localhost')
+    def __init__(self, path, timeout=None):
+        super().__init__('localhost', timeout=timeout)
         self.path = path
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        # HTTPConnection only applies self.timeout during its own connect();
+        # a raw-socket subclass must apply it explicitly or a stalled docker
+        # socket hangs the worker forever.
+        self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
 
 def get_traefik_acme_log_errors():
@@ -182,9 +186,9 @@ def get_traefik_acme_log_errors():
         if docker_host.startswith('tcp://'):
             host_port = docker_host[6:]
             host, port_str = host_port.rsplit(':', 1)
-            conn = http.client.HTTPConnection(host, int(port_str))
+            conn = http.client.HTTPConnection(host, int(port_str), timeout=2)
         elif os.path.exists('/var/run/docker.sock'):
-            conn = UnixHTTPConnection('/var/run/docker.sock')
+            conn = UnixHTTPConnection('/var/run/docker.sock', timeout=2)
         else:
             raise RuntimeError("No Docker host available")
 
@@ -448,7 +452,7 @@ def _docker_api_connection(timeout=None):
             return http.client.HTTPConnection(host, int(port_str), timeout=timeout)
         return http.client.HTTPConnection(host, int(port_str))
     if os.path.exists('/var/run/docker.sock'):
-        return UnixHTTPConnection('/var/run/docker.sock')
+        return UnixHTTPConnection('/var/run/docker.sock', timeout=timeout)
     return None
 
 

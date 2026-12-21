@@ -8,6 +8,7 @@ backups/
 
 # Domains CSV
 domains.csv
+domains.csv.bak
 
 # Captcha keys CSV
 config/crowdsec/captcha_keys.csv

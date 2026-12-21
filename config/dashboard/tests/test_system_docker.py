@@ -214,7 +214,7 @@ class TestDockerApiConnection:
         monkeypatch.setattr(system_mod.os.path, 'exists', lambda p: True)
 
         class FakeUnix(http.client.HTTPConnection):
-            def __init__(self, path):
+            def __init__(self, path, timeout=None):
                 self.path = path
 
         monkeypatch.setattr(system_mod, 'UnixHTTPConnection', FakeUnix)
