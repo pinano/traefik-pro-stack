@@ -112,6 +112,12 @@ services:
       - TRAEFIK_GLOBAL_CONCURRENCY=${TRAEFIK_GLOBAL_CONCURRENCY}
     working_dir: ${DASHBOARD_APP_PATH_HOST}/config/dashboard
     volumes:
+      # Shared stack mutex: start.sh / restart-internal.sh flock the host's
+      # /run/lock/stack-restart.lock (exit 75 when busy). Mounting the same
+      # dir here makes dashboard soft-restarts take the SAME lock instead of
+      # a same-named file inside the container's own mount namespace, so a
+      # soft-restart can never race a host `make start`.
+      - /run/lock:/run/lock
       - ./VERSION:${DASHBOARD_APP_PATH_HOST}/VERSION:ro
       - ./domains.csv:${DASHBOARD_APP_PATH_HOST}/domains.csv
       - ./.env:${DASHBOARD_APP_PATH_HOST}/.env:ro

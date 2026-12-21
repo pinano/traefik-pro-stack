@@ -314,7 +314,13 @@ def api_captchas():
                 'errors': errors
             }), 400
 
-        write_captcha_csv(data)
+        lock_fd = _acquire_restart_lock(timeout_sec=5.0)
+        if lock_fd is None:
+            return jsonify({'status': 'error', 'message': 'Another configuration reload is already in progress. Please try again in a few seconds.'}), 409
+        try:
+            write_captcha_csv(data)
+        finally:
+            _release_restart_lock(lock_fd)
         return jsonify({
             'status': 'success',
             'warnings': warnings
@@ -620,14 +626,22 @@ def api_certs_prune():
             'traefik_running': traefik_running,
         })
 
-    if not removals:
-        return jsonify({'status': 'success', 'removals': [], 'message': 'acme.json is already clean. Nothing to prune.'})
-
     lock_fd = _acquire_restart_lock(timeout_sec=5.0)
     if lock_fd is None:
         return jsonify({'status': 'error', 'message': 'Another configuration reload is already in progress. Please try again in a few seconds.'}), 409
 
     try:
+        # Re-read and re-plan under the lock: Traefik may have persisted a
+        # renewed certificate between the preview and this call — applying
+        # the stale snapshot would silently delete the renewed cert.
+        with open(ACME_FILE, 'r') as f:
+            acme_data = json.load(f)
+        new_acme_data, removals = plan_prune(
+            acme_data, valid_domains, expiration_extractor=expiration_ts,
+            domain_extractor=domains_ts)
+        if not removals:
+            _release_restart_lock(lock_fd)
+            return jsonify({'status': 'success', 'removals': [], 'message': 'acme.json is already clean. Nothing to prune.'})
         backup_path = apply_prune(ACME_FILE, new_acme_data)
     except Exception as e:
         _release_restart_lock(lock_fd)
@@ -879,15 +893,36 @@ def apply_config_stream():
 def restart_stack():
     log.info("Initiating targeted stack restart...")
     try:
-        subprocess.Popen(
+        process = subprocess.Popen(
             ['bash', RESTART_INTERNAL_SCRIPT],
             cwd=BASE_DIR,
-            env=build_compose_env()
+            env=build_compose_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True
         )
-        return jsonify({'status': 'success', 'message': 'Stack restart initiated'})
     except Exception as e:
         log.error(f"Failed to start restart script: {e}")
         return jsonify({'error': str(e)}), 500
+
+    # restart-internal.sh exits 75 immediately when the stack mutex is held.
+    # Wait just long enough to tell "restart started" from "restart refused"
+    # without blocking the UI on the full restart; a still-running script is
+    # the success case (the streaming endpoint reports live progress).
+    try:
+        output, _ = process.communicate(timeout=3)
+    except subprocess.TimeoutExpired:
+        process.stdout.close()
+        return jsonify({'status': 'success', 'message': 'Stack restart initiated'})
+
+    output = redact_secrets(output or '')
+    if process.returncode == 75:
+        log.warning("Restart skipped: another stack operation is in progress (exit 75)")
+        return jsonify({'status': 'error', 'message': 'Another configuration reload is already in progress. Please try again in a few seconds.'}), 409
+    if process.returncode != 0:
+        log.error(f"Restart script failed (exit {process.returncode}): {output}")
+        return jsonify({'status': 'error', 'message': f'Stack restart failed (exit {process.returncode}). Check the dashboard logs.'}), 500
+    return jsonify({'status': 'success', 'message': 'Stack restart initiated'})
 
 @api_bp.route('/dm-api/restart-stream', methods=['POST'])
 @login_required

@@ -23,7 +23,10 @@ RECAPTCHA_KEY_RE = re.compile(r'^[A-Za-z0-9-_]{35,50}$')
 # original character-class pattern let slip through via backtracking.
 DOMAIN_PATTERN = re.compile(r'^(?!.*\.\.)[a-zA-Z0-9][-a-zA-Z0-9\.]*\.[a-zA-Z0-9][-a-zA-Z0-9]*[a-zA-Z0-9]$')
 REDIR_PATTERN = re.compile(r'^[a-zA-Z0-9\.\-\_\/\:\?\&\=\#\%\+]+$')
-SERVICE_PATTERN = re.compile(r'^[a-zA-Z0-9\-\_]+$')
+# Must match the generator's check exactly (generate-config.py lowercases the
+# column then requires ^[a-z0-9-]+$): anything looser here passes the UI save
+# but the generator silently drops the row on next boot (domain down).
+SERVICE_PATTERN = re.compile(r'^[a-z0-9-]+$')
 ANUBIS_PATTERN = re.compile(r'^[a-zA-Z0-9\-]+$')
 
 def get_domain_data_error(entry):
@@ -33,7 +36,7 @@ def get_domain_data_error(entry):
     write_csv (guard) and the /dm-api/domains POST validation.
     """
     domain = entry.get('domain', '').strip()
-    service_name = entry.get('service_name', '').strip()
+    service_name = entry.get('service_name', '').strip().lower()
 
     if not domain:
         return 'Domain is required.'
@@ -44,7 +47,7 @@ def get_domain_data_error(entry):
     if not DOMAIN_PATTERN.match(domain):
         return f"Invalid domain format '{domain}'."
     if not SERVICE_PATTERN.match(service_name):
-        return f"Invalid service name '{service_name}' (only letters, numbers, hyphens and underscores)."
+        return f"Invalid service name '{service_name}' (only lowercase letters, numbers and hyphens)."
     redir = entry.get('redirection', '').strip()
     if redir and not REDIR_PATTERN.match(redir):
         return f"Invalid redirection '{redir}'."
@@ -53,7 +56,9 @@ def get_domain_data_error(entry):
         return f"Invalid Anubis subdomain '{anubis}'."
     for field in ['rate', 'burst', 'concurrency']:
         val = entry.get(field, '')
-        if val and not str(val).isdigit():
+        # ASCII digits only: str.isdigit() also accepts unicode digits
+        # ('²') which int() rejects downstream in the generator.
+        if val and not re.fullmatch(r'\d+', str(val)):
             return f"Invalid {field} value '{val}' (must be a whole number)."
     return None
 
@@ -156,8 +161,22 @@ def write_csv(data):
         try:
             os.replace(tmp_path, DOMAINS_CSV_PATH)
         except OSError:
+            # domains.csv is a single-file bind mount inside the dashboard
+            # container: os.replace() always fails (EBUSY on a mountpoint),
+            # so this is the production write path, not an edge case. An
+            # in-place copy truncates first — keep a same-dir backup and
+            # fsync so a mid-write crash can be recovered from the backup.
             import shutil
+            try:
+                shutil.copy2(DOMAINS_CSV_PATH, DOMAINS_CSV_PATH + '.bak')
+            except OSError:
+                pass
             shutil.copyfile(tmp_path, DOMAINS_CSV_PATH)
+            try:
+                with open(DOMAINS_CSV_PATH, 'r+b') as f:
+                    os.fsync(f.fileno())
+            except OSError:
+                pass
             try:
                 os.unlink(tmp_path)
             except OSError:
