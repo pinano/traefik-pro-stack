@@ -156,6 +156,19 @@ failed always → watchdog restart loop. Rollback was immediate; the swap must
 only use an image built by the NEW pipeline (binary at `/usr/local/bin/`,
 smoke-gated). Rule: **push the branch, wait for CI green, THEN swap.**
 
+### Gotcha learned 2026-12-21 (2): compose does not re-pull an existing tag
+
+Even after CI green, `make start` reused the LOCAL image under the same tag —
+the pre-fix vintage from the first swap attempt — and the edge came up
+unhealthy again: `docker compose up -d` never re-downloads an image that
+already exists locally. Refresh the tag explicitly before a re-swap on a host
+that pulled it before:
+
+```bash
+docker pull ghcr.io/pinano/traefik-compiled:v3.8.3   # refresh the tag
+make start                                            # then recreate the edge
+```
+
 ## Maintenance
 
 - **Upgrading traefik**: bump `TRAEFIK_VERSION` in `versions.conf` and rebuild.
