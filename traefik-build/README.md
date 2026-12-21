@@ -1,102 +1,122 @@
-# Traefik compilado con el plugin CrowdSec embebido (experimento)
+# Traefik compiled with the CrowdSec bouncer plugin embedded (experiment)
 
-## Por qué
+## Why
 
-Hoy el bouncer CrowdSec se ejecuta dentro de Traefik vía **yaegi** (intérprete
-de Go embebido). Esa clase de runtime tiene una patología demostrada en este
-stack: la **instanciación concurrente de plugins interpretados puede colgar
-Traefik entero** (7 middlewares cargan, el 8º hace deadlock — alderaan
-2026-12-21; incidente del 2026-12-20 con goroutine dumps). De ahí salieron dos
-parches defensivos: el pinning de IPs del generador y el drift-check del
-watchdog.
+Today the CrowdSec bouncer runs inside Traefik via **yaegi** (an embedded Go
+interpreter). That runtime class has a pathology proven in this stack:
+**concurrent plugin instantiation can hang the whole proxy** (7 middlewares
+load, the 8th deadlocks — alderaan 2026-12-21; incident 2026-12-20 confirmed
+with goroutine dumps). That is where two defensive patches came from: the
+generator's IP pinning and the watchdog's drift check.
 
-Compilar el plugin **dentro del binario** elimina yaegi por completo:
+Compiling the plugin **into the binary** removes yaegi entirely:
 
-- sin frame-locks de yaegi → la clase entera de deadlock desaparece;
-- el plugin usa DNS/Go normal → el pinning de IPs y sus alertas dejan de tener
-  razón de ser (futuro: el generador podría volver a usar nombres);
-- arranque más rápido y una imagen propia de ~100 MB en vez del binario oficial
-  + descarga de módulo git en cada arranque.
+- no yaegi frame-locks → the whole deadlock class disappears;
+- the plugin uses plain Go DNS → IP pinning and its alerts lose their reason to
+  exist (later, the generator could go back to container names);
+- faster startup and a self-built image instead of the official binary + a git
+  module download on every boot.
 
-## Qué hay aquí
+## What is in here
 
-| Fichero | Papel |
+| File | Role |
 |---|---|
-| `versions.conf` | Pins de build: traefik `v3.8.3` (= producción) + plugin `v1.8.5` (= `traefik.yaml.template`) |
-| `dockerfile` | Multi-stage: clona traefik, aplica el hook, compila webui + binario |
-| `embedded-plugins/builder.patch` | Hook de 5 líneas en `Builder.Build()` — comprueba el registro embebido **antes** que ninguna maquinaria yaegi |
-| `embedded-plugins/embedded-registry.go` | Registro minimal: solo `crowdsec` (la clave que usa nuestra config generada) |
-| `build.sh` | Wrapper de `docker build` → `local/traefik-compiled:<versión>` |
-| `smoke-test/` | Prueba aislada: plugin registrado **sin** `experimental.plugins` en el static config |
+| `versions.conf` | Build pins: traefik `v3.8.3` (= production) + plugin `v1.8.5` (= `traefik.yaml.template`) |
+| `dockerfile` | Multi-stage: clones traefik, applies the hook, builds webui + binary |
+| `embedded-plugins/builder.patch` | 5-line hook in `Builder.Build()` — checks the embedded registry **before** any yaegi machinery |
+| `embedded-plugins/embedded-registry.go` | Minimal registry: `crowdsec` only (the key the generated stack config uses) |
+| `build.sh` | `docker build` wrapper → `local/traefik-compiled:<version>` |
+| `smoke-test/` | Isolated test: plugin registered **without** `experimental.plugins` in the static config |
 
-## Análisis de confianza (de dónde sale cada pieza)
+## Trust analysis (where each piece comes from)
 
-Basado en los parches **públicos y auditables** de
-`david-garcia-garcia/traefik-with-plugins`, reducidos a lo mínimo:
+Based on the **public, auditable** patches of
+`david-garcia-garcia/traefik-with-plugins`, reduced to the minimum:
 
-- `builder.patch` es **idéntico byte a byte** al suyo: 5 líneas que llaman a
-  `BuildEmbeddedPlugin` si el nombre del plugin está en el registro.
-- `embedded-registry.go` es versión propia minimal de su registro (el suyo
-  trae 6 plugins + remapeo por env; el nuestro solo `crowdsec`).
-- El dockerfile es el suyo sin: plugins-local, fork del bouncer, vendor dance
-  ni hub-removal. Solo traefik upstream + 1 módulo público.
+- `builder.patch` is **byte-for-byte identical** to theirs: 5 lines calling
+  `BuildEmbeddedPlugin` when the plugin name is in the registry.
+- `embedded-registry.go` is our own minimal version of their registry (theirs
+  ships 6 plugins + env remapping; ours is `crowdsec` only).
+- The dockerfile is theirs without: plugins-local, the bouncer fork, the vendor
+  dance, or hub-removal. Just upstream traefik + 1 public module.
 
-Nada oculto: cada línea de Go compilada está en este directorio o en los dos
-repos upstream citados.
+Nothing hidden: every line of compiled Go is either in this directory or in the
+two upstream repos cited above.
 
-## Ritual de build (en oracle)
+## Portability (macOS / Debian / Ubuntu / Arch · arm64 / x86_64)
+
+- The dockerfile **hardcodes no architecture**: it uses `ARG TARGETARCH`, which
+  BuildKit sets to the platform running the build (or the one passed via
+  `--platform linux/amd64|linux/arm64` for cross-building; with
+  `CGO_ENABLED=0` the Go cross-compile is free). Same dockerfile on an M-series
+  Mac mini, an x86 VPS, or an Ampere ARM.
+- `build.sh` and `smoke-test/run.sh` are **bash 3.2 compatible** (operator
+  script rule) and only need `docker` + `curl` + `python3`.
+- Base images with verified arm64/amd64 variants: `golang:1.27-alpine`,
+  `alpine:3.25`.
+
+## Build ritual (on oracle)
 
 ```bash
 cd ~/docker/traefik/traefik-build
 ./build.sh                # → local/traefik-compiled:v3.8.3 (+ :latest)
 ```
 
-5-15 min la primera vez (clona traefik, descarga módulos Go, compila la webui).
-Las siguientes reusará la caché de docker.
+5-15 min the first time (clones traefik, downloads Go modules, builds the
+webui). Subsequent runs reuse the docker cache.
 
-## Smoke test (contenedor desechable, no toca el edge)
+## Centralized publishing (CI → ghcr.io) — recommended model
+
+`.github/workflows/build-traefik.yml` builds **linux/amd64 + linux/arm64** with
+GitHub Actions and publishes to `ghcr.io/<owner>/traefik-compiled` when
+`traefik-build/**` changes on main or feat/compiled-traefik (or manually:
+*workflow_dispatch*).
+
+- **Built once** in CI; each host just downloads its architecture.
+- **Trust**: your CI, your audited source, your registry — not a third-party
+  artifact.
+- **Hosts** (after the first publish; the package is born private and linked to
+  the repo):
+  ```bash
+  docker login ghcr.io            # once per host (GitHub token)
+  docker pull ghcr.io/pinano/traefik-compiled:v3.8.3
+  # then point the edge image at that tag (phase 2) + make start
+  ```
+- If you prefer no login: make the package **public** on GitHub (no secrets
+  inside: upstream traefik + public plugin).
+
+## Smoke test (disposable container, does not touch the edge)
 
 ```bash
 cd smoke-test
-./run.sh local/traefik-compiled:v3.8.3 8090
+./run.sh local/traefik-compiled:v3.8.3 8099
 ```
 
-Éxito = `traefik version` reporta 3.8.3, los logs enseñan
-`Building natively-compiled plugin (yaegi not involved)`, el router `smoke@file`
-aparece `enabled` en la API y **cero menciones de yaegi**. El LAPI es
-intencionalmente inalcanzable: los errores del bouncer hacia el LAPI son
-esperados; lo que se prueba es el registro nativo del middleware.
+Success = `traefik version` reports 3.8.3, the logs show
+`Building natively-compiled plugin (yaegi not involved)`, the `smoke-protected`
+router comes up `enabled`, a request through the bouncer is **enforced** (403,
+live mode fail-closed with the LAPI unreachable), and **zero yaegi mentions**.
+The LAPI is intentionally unreachable; bouncer errors about the LAPI are
+expected — what we verify is native middleware registration and enforcement.
 
-## Fase 2 — swap en el edge (NO ejecutar sin ir-ahead explícito)
+## Phase 2 — edge swap (do NOT run without explicit go-ahead)
 
-1. **Flag del generador** (pendiente de implementar): cuando la imagen es la
-   compilada, omitir el bloque `experimental.plugins` del static config
-   (si estuviera presente, traefik intentaría descargar el módulo por yaegi y
-   fallaría al no necesitarlo). Manual para el experimento.
-2. Swap: en `docker-compose-edge.yaml`, `image: local/traefik-compiled:v3.8.3`
-   (o tag en `.env`) → `make start` → verificar edge + `make audit`.
-3. **Rollback** (siempre posible): devolver `image: traefik:v3.8.3` + restaurar
-   el bloque `experimental.plugins` → `make start`. La config dinámica generada
-   no cambia en ningún caso (mismo plugin, misma clave `crowdsec`).
+1. **Generator flag** (pending): when the image is the compiled one, omit the
+   `experimental.plugins` block from the static config (if present, traefik
+   would try to download the module via yaegi and fail needlessly). Manual for
+   the experiment.
+2. Swap: in `docker-compose-edge.yaml`, `image: local/traefik-compiled:v3.8.3`
+   (or a tag in `.env`) → `make start` → verify edge + `make audit`.
+3. **Rollback** (always possible): set `image: traefik:v3.8.3` back + restore
+   the `experimental.plugins` block → `make start`. The generated dynamic
+   config does not change in either case (same plugin, same `crowdsec` key).
 
-## Portabilidad (macOS / Debian / Ubuntu / Arch · arm64 / x86_64)
+## Maintenance
 
-- El dockerfile **no hardcodea arquitectura**: usa `ARG TARGETARCH`, que BuildKit
-  fija a la plataforma que ejecuta el build (o la que se pase con
-  `--platform linux/amd64|linux/arm64` para cruzar; con `CGO_ENABLED=0` el
-  cross-compile de Go es gratuito). Mismo dockerfile en un Mac mini M-series,
-  un VPS x86 o un Ampere ARM.
-- `build.sh` y `smoke-test/run.sh` son **bash 3.2 compatible** (regla del stack
-  para scripts de operador) y solo dependen de `docker` + `curl` + `python3`.
-- Imágenes base con variantes arm64/amd64 verificadas: `golang:1.27-alpine`,
-  `alpine:3.25`.
-
-## Mantenimiento
-
-- **Actualizar traefik**: subir `TRAEFIK_VERSION` en `versions.conf` y rebuild.
-  Si el hook del patch deja de aplicar (contexto movido en `builder.go`),
-  regenerar el patch desde el `pkg/plugins/builder.go` de la nueva versión.
-- **Actualizar el plugin**: subir `PLUGIN_CROWDSEC_VERSION` aquí **y**
-  `experimental.plugins.crowdsec.version` en `traefik.yaml.template` — deben
-  ir siempre en paralelo (mismo plugin en ambos runtimes).
-- El build es reproducible modulo `BuildDate`; los pins hacen el resto.
+- **Upgrading traefik**: bump `TRAEFIK_VERSION` in `versions.conf` and rebuild.
+  If the hook stops applying (context moved in `builder.go`), regenerate the
+  patch from the new version's `pkg/plugins/builder.go`.
+- **Upgrading the plugin**: bump `PLUGIN_CROWDSEC_VERSION` here **and**
+  `experimental.plugins.crowdsec.version` in `traefik.yaml.template` — they must
+  always move in parallel (same plugin on both runtimes).
+- The build is reproducible modulo `BuildDate`; the pins cover the rest.
