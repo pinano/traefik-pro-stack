@@ -59,7 +59,10 @@ func BuildEmbeddedPlugin(ctx context.Context, pluginName string, config map[stri
 		return nil, fmt.Errorf("unknown embedded plugin: %s", pluginName)
 	}
 
-	log.Debug().
+	// INFO on purpose: the smoke gate asserts this line, so it must not
+	// depend on the log level configured in the static config (a DEBUG-only
+	// line is filtered when the gate runs at any other level).
+	log.Info().
 		Str("plugin", pluginName).
 		Str("middleware", middlewareName).
 		Msg("Building natively-compiled plugin (yaegi not involved)")
