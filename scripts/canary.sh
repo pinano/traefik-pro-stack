@@ -293,6 +293,11 @@ cmd_test() {
         docker exec "$CS_CONTAINER" cscli alerts list -i "$EXT_PROBE_IP" --limit 5 2>&1 | head -12
         echo "🚨 probe repeat with headers (shows which component answers):"
         docker exec "$PROBE" curl -s -D - -o /dev/null -m 10 "$TARGET/" 2>/dev/null | head -12
+        echo "🚨 Redis cache value for the probe IP (t=banned, f=not-banned, c=captcha):"
+        PW=$(grep -m1 'redisCachePassword:' "$CANARY_DIR/dynamic.yaml" | awk '{print $2}')
+        docker exec stack-redis-1 redis-cli -a "$PW" GET "$EXT_PROBE_IP" 2>/dev/null | tail -1
+        echo "🚨 captcha config the canary extracted from prod:"
+        grep -E 'captchaProvider|captchaSiteKey|captchaSecretKey' "$CANARY_DIR/dynamic.yaml" | sed 's/\(Key: ....\).*/\1…/' | head -6
         echo "🚨 canary-traefik full log (last 40 lines — startup config + request handling):"
         docker logs "$CT" 2>&1 | tail -40
         echo "🚨 canary-traefik bouncer errors (last 3 min):"
