@@ -151,6 +151,12 @@ EOF
 }
 
 cmd_test() {
+    # Guard: the canary edge (and its canary-ext network) only exists after
+    # `make canary`. Fail with the fix instead of a raw docker error.
+    if ! docker network inspect "$EXTNET" >/dev/null 2>&1; then
+        die "canary edge is not running (network '$EXTNET' missing) — run 'make canary' first"
+    fi
+
     # All probes run inside a container pinned to 203.0.113.7 (TEST-NET-3) on
     # canary-ext: a genuinely untrusted source IP, exactly like a real client.
     # (The plugin ignores client-supplied X-Forwarded-For, so a host curl would
