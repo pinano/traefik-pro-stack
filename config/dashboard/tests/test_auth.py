@@ -30,7 +30,12 @@ def _reset_limiter():
 
 
 def _login(client, **overrides):
+    # The login POST is CSRF-protected: seed the token the same way the
+    # login form does (GET /login renders it) and submit it with the form.
+    with client.session_transaction() as sess:
+        sess['csrf_token'] = TEST_CSRF_TOKEN
     data = dict(CREDS)
+    data['csrf_token'] = TEST_CSRF_TOKEN
     data.update(overrides)
     return client.post('/login', data=data)
 
@@ -73,7 +78,9 @@ class TestLogin:
         assert resp.status_code == 302
         with client.session_transaction() as sess:
             assert 'attacker_controlled' not in sess
-            assert sess.get('csrf_token') != 'old-token'
+            # session.clear() must have wiped the pre-auth CSRF token too
+            # (it is only re-seeded on the next page render).
+            assert sess.get('csrf_token') is None
 
     def test_open_redirect_blocked(self):
         from app import app
