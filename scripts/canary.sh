@@ -80,22 +80,30 @@ outdir = sys.argv[1]
 with open('config/traefik/dynamic-config/routers-generated.yaml') as f:
     dyn = yaml.safe_load(f)
 mws = (dyn.get('http', {}) or {}).get('middlewares', {})
+def cfg(m):
+    return (m.get('plugin') or {}).get('crowdsec') or {}
 def has_captcha(m):
-    return 'captchaProvider' in ((m.get('plugin') or {}).get('crowdsec') or {})
+    return 'captchaProvider' in cfg(m)
+def has_appsec(m):
+    return cfg(m).get('crowdsecAppsecEnabled') is not False
 mw = mws.get('crowdsec-check')
-if mw is not None and not has_captcha(mw):
-    # Hosts with several captcha key sets emit the unsuffixed pair ban-only;
-    # the captcha flow can only be validated through a captcha-enabled
-    # instance, so borrow one of them (the canary renames it crowdsec-check).
+if mw is not None and not (has_captcha(mw) and has_appsec(mw)):
+    # Multi-key hosts emit the unsuffixed pair ban-only, and the -assets pair
+    # AppSec-free: neither can validate the full flow. Borrow the first
+    # full-featured instance (captcha AND AppSec) instead.
     for name, candidate in sorted(mws.items()):
-        if name.startswith('crowdsec-check') and has_captcha(candidate):
-            print(f"🔧 plain crowdsec-check is ban-only on this host — validating captcha via '{name}'")
+        if not name.startswith('crowdsec-check'):
+            continue
+        if has_captcha(candidate) and has_appsec(candidate):
+            print(f"🔧 plain crowdsec-check is not full-featured on this host — validating via '{name}'")
             mw = candidate
             break
 if mw is None:
     sys.exit(2)
 if has_captcha(mw):
     open(os.path.join(outdir, 'captcha-enabled'), 'w').close()
+if has_appsec(mw):
+    open(os.path.join(outdir, 'appsec-enabled'), 'w').close()
 with open('config/traefik/traefik-generated.yaml') as f:
     st = yaml.safe_load(f)
 compiled = os.getenv('CANARY_COMPILED') == '1'
@@ -227,6 +235,9 @@ cmd_test() {
         exit 1
     fi
 
+    if [ ! -f "$CANARY_DIR/appsec-enabled" ]; then
+        echo "⏭️  AppSec probe skipped: borrowed middleware has AppSec disabled"
+    else
     # The bouncer's AppSec hook warms up asynchronously after the edge starts,
     # and the middleware is fail-open (crowdsecAppsecFailureBlock: false):
     # requests can slip through with 200 until the hook is active.
@@ -243,6 +254,7 @@ cmd_test() {
         docker rm -f "$PROBE" >/dev/null 2>&1
         exit 1
     fi
+    fi  # end appsec-enabled guard
 
     # The captcha E2E only applies when the extracted middleware actually has
     # a captcha provider (hosts with several captcha key sets emit the
