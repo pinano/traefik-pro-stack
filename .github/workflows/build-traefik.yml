@@ -117,10 +117,13 @@ jobs:
       - name: Smoke test (asserts native registration + enforcement)
         if: matrix.pair == 'linux-amd64'
         run: |
+          PIN="${{ steps.pins.outputs.traefik }}"
           REF="${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"
           VERSION_OUT="$(docker run --rm "${REF}" version)"
-          echo "${VERSION_OUT}" | grep -q "^Version:.*${{ steps.pins.outputs.traefik }}" || {
-            echo "::error::image version does not match the pin (${{ steps.pins.outputs.traefik }})"
+          # The binary reports the version WITHOUT the leading 'v' (the
+          # dockerfile strips it for ldflags), so strip it from the pin too.
+          echo "${VERSION_OUT}" | grep -q "^Version:.*${PIN#v}" || {
+            echo "::error::image version does not match the pin (${PIN})"
             exit 1
           }
           traefik-build/smoke-test/run.sh "${REF}"
