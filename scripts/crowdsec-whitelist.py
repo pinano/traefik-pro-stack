@@ -143,8 +143,12 @@ def get_env_entries(env_vars: dict[str, str]) -> list[str]:
     for item in parse_whitelist_entries(raw):
         try:
             canonical, _ = validate_entry(item)
-        except ValueError:
-            canonical = item
+        except ValueError as exc:
+            # Never pass raw entries through: an invalid value would end up
+            # unvalidated in the generated YAML, and "0.0.0.0/0" would
+            # whitelist the entire internet. Skip and warn instead.
+            print(f"WARNING: ignoring invalid CROWDSEC_WHITELIST_IPS entry {item!r}: {exc}", file=sys.stderr)
+            continue
         if canonical not in seen:
             entries.append(canonical)
             seen.add(canonical)
@@ -575,7 +579,9 @@ def cmd_add(
     validated: list[str] = []
     for raw in raw_args:
         try:
-            canonical, normalized = validate_entry(raw)
+            # CLI path enforces the same guardrails as the dashboard UI:
+            # no /0 and no overly broad prefixes via `make crowdsec-whitelist`.
+            canonical, normalized = validate_entry(raw, enforce_min_prefix=True)
         except ValueError as exc:
             print(f"❌ Invalid IP/CIDR '{raw}': {exc}", file=sys.stderr)
             return 1
