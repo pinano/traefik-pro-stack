@@ -114,8 +114,10 @@ jobs:
 
       # Smoke gate on the native amd64 leg (x86 runner): a red smoke test fails
       # this job, so the merge job never runs and no tag is published.
+      # Smoke gate on EVERY leg (each runner tests its own native image): a
+      # red smoke test fails the job, so the merge job never runs and no tag
+      # is published.
       - name: Smoke test (asserts native registration + enforcement)
-        if: matrix.pair == 'linux-amd64'
         run: |
           PIN="${{ steps.pins.outputs.traefik }}"
           REF="${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"
