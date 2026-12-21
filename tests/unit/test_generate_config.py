@@ -806,3 +806,38 @@ def test_generate_config_empty_cert_resolver_falls_back_to_le(tmp_path):
 
         router = cfg['http']['routers']['router-app-example-com']
         assert router['tls'].get('certResolver') == expected_resolver
+
+
+def test_generate_config_aborts_when_bouncer_ips_unresolvable(tmp_path):
+    """
+    Fail-loud regression: with the bouncer enabled and neither docker
+    resolution nor CROWDSEC_PINNED_IP available, the generator must abort
+    (exit != 0) instead of emitting a hostname-pinned config that silently
+    fail-opens the bouncer. Uses a PROJECT_NAME whose containers cannot
+    exist, so the test is hermetic on docker hosts and CI alike.
+    """
+    (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
+    (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
+    (tmp_path / 'domains.csv').write_text(
+        "domain, redirection, docker_service\napp.example.com, , web-app\n"
+    )
+
+    env = os.environ.copy()
+    # The conftest fixture pins a static IP for the rest of the suite; the
+    # abort path under test is exactly the "no pin + no docker resolution" one.
+    env.pop('CROWDSEC_PINNED_IP', None)
+    env['PROJECT_NAME'] = 'ci-unresolvable'
+    env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
+    env['REDIS_PASSWORD'] = 'test-redis-pass'
+    env['DOMAIN'] = 'example.com'
+    env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
+
+    res = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+
+    assert res.returncode != 0, (
+        "Generator pinned a config despite unresolvable crowdsec/redis IPs:\n"
+        f"{res.stdout}"
+    )
+    assert "Could not resolve live crowdsec/redis container IPs" in res.stdout, (
+        "Abort must be loud and actionable:\n" + res.stdout
+    )

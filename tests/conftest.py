@@ -32,3 +32,10 @@ def clean_stack_env(monkeypatch):
     for var in list(os.environ.keys()):
         if var.startswith(prefixes):
             monkeypatch.delenv(var, raising=False)
+
+    # Unit tests must not depend on a live docker host: generate-config.py
+    # resolves the crowdsec/redis container IPs via `docker inspect` and aborts
+    # when they cannot be resolved (bouncer fail-loud guard). Pin a static IP
+    # by default so the suite is hermetic on CI (no docker) and on any host.
+    # Tests exercising the abort path pop it from their subprocess env.
+    monkeypatch.setenv('CROWDSEC_PINNED_IP', '172.26.0.3')
