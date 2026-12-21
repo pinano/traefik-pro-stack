@@ -648,6 +648,9 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | CrowdSec acquisition coverage in the audit: every container matching `container_name_regexp` is cross-checked against `cscli metrics`; `*sftp*` sidecars must set `LOG_STDOUT=true` and parse ~all lines read (read>0 parsed=0 = broken acquisition; absent from metrics right after a restart = OK) | ✅ Done | `scripts/audit.sh` §7 |
 | Database exposure in the audit: DB engines must be loopback-only (host dumps keep working) and off the edge network; a DB published beyond loopback is allowed only with full CrowdSec protection (acquisition block + mysql-bf enabled), otherwise FAIL | ✅ Done | `scripts/audit.sh` §7 |
 | Auto-refresh CrowdSec hub on every boot (stale-parser protection for old data volumes; restart only when the hub changed, fail-open offline) | ✅ Done | `scripts/init.d/06-boot.sh` |
+| Shared stack mutex across the host↔container boundary (`/run/lock` mounted into the dashboard: soft-restarts take the same lock as `make start`; exit 75 surfaced as HTTP 409) | ✅ Done | `docker-compose-dashboard.yaml`, `config/dashboard/blueprints/api.py` |
+| Generator fail-loud hardening: FQDN/Anubis-label validation + sanitized-name collision detection in `domains.csv`, RE2-unsupported regex rejection, `BLOCKED_PATHS` interpolated raw (re.escape neutralized them), skipped rows exit 1, UTF-8 + had_errors on writes, guarded int parsing, captcha-key skip warnings, pinned-IP validation, quoted Redis password | ✅ Done | `scripts/generate-config.py` |
+| Dashboard write-path hardening: certs prune re-reads acme.json inside the lock (TOCTOU with Traefik renewals), captcha save under the stack mutex, service-name validation matches the generator, ASCII-digit rate columns, `domains.csv.bak` + fsync on the bind-mount fallback, docker socket timeouts, login CSRF + byte-safe credential comparison + masked login logs | ✅ Done | `config/dashboard/` |
 
 ---
 
