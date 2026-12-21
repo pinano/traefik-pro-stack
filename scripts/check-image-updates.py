@@ -362,6 +362,58 @@ def scan_traefik_plugins():
         
     return plugins
 
+def scan_edge_state():
+    """
+    Returns the edge (Traefik) update state:
+      - 'fallback_image': official-image default declared in docker-compose-edge.yaml
+        (the line is a ${TRAEFIK_IMAGE:-default} expression, so the generic compose
+        scan skips it — the edge must never be auto-bumped anyway).
+      - 'pin': TRAEFIK_VERSION in traefik-build/versions.conf (compiled edge).
+      - 'runtime_image': TRAEFIK_IMAGE from .env (what this host actually runs).
+    """
+    state = {'fallback_image': None, 'pin': None, 'runtime_image': None}
+    try:
+        with open('docker-compose-edge.yaml', 'r', encoding='utf-8') as f:
+            m = re.search(r'image:\s*\$\{TRAEFIK_IMAGE:-(.+?)\}', f.read())
+        if m:
+            state['fallback_image'] = m.group(1).strip()
+    except Exception:
+        pass
+    if os.path.exists('traefik-build/versions.conf'):
+        try:
+            with open('traefik-build/versions.conf', 'r', encoding='utf-8') as f:
+                m = re.search(r'^TRAEFIK_VERSION=(.+)$', f.read(), flags=re.MULTILINE)
+            if m:
+                state['pin'] = m.group(1).strip()
+        except Exception:
+            pass
+    if os.path.exists('.env'):
+        try:
+            with open('.env', 'r', encoding='utf-8') as f:
+                m = re.search(r'^TRAEFIK_IMAGE=(.+)$', f.read(), flags=re.MULTILINE)
+            if m:
+                val = m.group(1).strip().strip('"\'')
+                state['runtime_image'] = val or None
+        except Exception:
+            pass
+    return state
+
+def newer_tag(tags, current_tag):
+    """
+    Returns the newest same-flavor tag in `tags` strictly greater than
+    current_tag, or None. Mirrors the flavor/semver rules of get_latest_version.
+    """
+    current_parsed = parse_version(current_tag)
+    candidates = [parse_version(t) for t in tags if is_same_flavor(current_parsed, t)]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    latest_parsed = candidates[0]
+    if (latest_parsed[0], latest_parsed[1], latest_parsed[2], latest_parsed[3]) <= \
+       (current_parsed[0], current_parsed[1], current_parsed[2], current_parsed[3]):
+        return None
+    return latest_parsed[5]
+
 def apply_updates(image_updates, plugin_updates):
     if not image_updates and not plugin_updates:
         print("No updates to apply.")
@@ -415,6 +467,31 @@ def apply_updates(image_updates, plugin_updates):
                     print(f"  ✅ Updated Traefik plugins in {template_path}")
             except Exception as e:
                 print(f"  ❌ Error updating {template_path}: {e}", file=sys.stderr)
+
+        # Keep the compiled-edge build pin in sync: the build-traefik workflow
+        # gates on versions.conf matching the template's plugin version, so a
+        # template-only bump would break CI (build-traefik.yml sync check).
+        versions_conf = 'traefik-build/versions.conf'
+        if os.path.exists(versions_conf):
+            try:
+                with open(versions_conf, 'r', encoding='utf-8') as f:
+                    conf = f.read()
+                m_repo = re.search(r'^PLUGIN_CROWDSEC_REPO=(.+)$', conf, flags=re.MULTILINE)
+                conf_repo = m_repo.group(1).strip() if m_repo else None
+                new_conf = conf
+                for p_mod, (_old_ver, new_ver) in plugin_updates.items():
+                    if p_mod == conf_repo:
+                        new_conf = re.sub(
+                            r'^(PLUGIN_CROWDSEC_VERSION=).*$', rf'\g<1>{new_ver}',
+                            new_conf, flags=re.MULTILINE)
+                if new_conf != conf:
+                    with open(versions_conf, 'w', encoding='utf-8') as f:
+                        f.write(new_conf)
+                    print(f"  ✅ Synced PLUGIN_CROWDSEC_VERSION in {versions_conf}")
+                    print("     ⚠️  The new plugin ships only after the next build-traefik run:")
+                    print("        commit, push, wait for the workflow green, then canary the artifact.")
+            except Exception as e:
+                print(f"  ❌ Error syncing {versions_conf}: {e}", file=sys.stderr)
                 
     print("🎉 All updates applied successfully!")
 
@@ -495,8 +572,46 @@ def main():
                 plugin_updates_dict[p['module']] = (p['version'], latest_tag)
         print("=" * 105)
         print()
-        
-    print(f"✅ Finished check. {updates_available} updates available, {errors} errors/skips.")
+
+    # Edge (Traefik) state: never auto-applied, guidance-only.
+    print("🧱 Scanning the edge (Traefik) update state...")
+    edge = scan_edge_state()
+    edge_updates = []
+
+    baseline = edge['pin']
+    if not baseline and edge['fallback_image'] and ':' in edge['fallback_image']:
+        baseline = edge['fallback_image'].split(':')[-1]
+    if baseline:
+        latest = newer_tag(get_docker_hub_tags("library", "traefik", current_parsed=parse_version(baseline)), baseline)
+        if latest and baseline.startswith('v') and not latest.startswith('v'):
+            latest = 'v' + latest
+        if latest:
+            print(f"   upstream Traefik: {baseline} -> 🔴 {latest} available")
+            edge_updates.append(("upstream", baseline, latest))
+        else:
+            print(f"   upstream Traefik {baseline}: 🟢 up-to-date")
+    else:
+        print("   (no edge version source found — upstream check skipped)")
+
+    runtime = edge['runtime_image']
+    if runtime:
+        if runtime.startswith('ghcr.io/') and 'traefik-compiled' in runtime and ':' in runtime:
+            repo = runtime.split(':')[0][len('ghcr.io/'):]
+            cur_tag = runtime.split(':')[1]
+            latest = newer_tag(get_ghcr_tags(repo), cur_tag)
+            if latest:
+                print(f"   compiled artifact (GHCR): {cur_tag} -> 🔴 {latest} available")
+                edge_updates.append(("artifact", runtime, latest))
+            else:
+                print(f"   compiled artifact {runtime}: 🟢 this host runs the latest published build")
+        else:
+            print(f"   runtime image: {runtime} (not a ghcr.io traefik-compiled artifact — GHCR check skipped)")
+    else:
+        print("   (no TRAEFIK_IMAGE in .env — this host runs the official compose image)")
+    print()
+
+    print(f"✅ Finished check. {updates_available} updates available, {errors} errors/skips."
+          + (f" {len(edge_updates)} edge update(s) (guidance below)." if edge_updates else ""))
     
     auto_yes = ('-y' in sys.argv or '--yes' in sys.argv)
     check_only = ('--check-only' in sys.argv or '--dry-run' in sys.argv)
@@ -533,6 +648,39 @@ def main():
             print()
             print(f"  👉 To perform the upgrade safely, run:")
             print(f"     make upgrade-postgres VERSION={new_t}")
+        print("=" * 105)
+
+    if edge_updates:
+        print()
+        print("=" * 105)
+        print("🧱 EDGE (TRAEFIK) UPDATE GUIDANCE — never auto-applied:")
+        print("=" * 105)
+        for kind, cur, latest in edge_updates:
+            if kind == "upstream":
+                print(f"  A new upstream Traefik exists ({cur} -> {latest}).")
+                print("  ⚠️  The edge is NOT bumped in compose files: the pin lives in")
+                print("      traefik-build/versions.conf and updates follow the full pipeline:")
+                print(f"      1) bump TRAEFIK_VERSION to {latest} in traefik-build/versions.conf")
+                print("         (policy: CVE-driven or every 2-3 months — not every upstream release)")
+                print("      2) commit + push -> wait for the build-traefik workflow green")
+                print("         (it smoke-gates and publishes BOTH architectures to GHCR)")
+                print(f"      3) canary the CI artifact: CANARY_IMAGE=<ghcr image>:{latest} make canary")
+                print("         then: make canary-test && make canary-down")
+                print(f"      4) swap: TRAEFIK_IMAGE=<ghcr image>:{latest} in .env -> make start -> make audit")
+                print("  ℹ️  Official-image (yaegi) hosts: bump the compose tag instead, then")
+                print("      make canary && make canary-test -> make canary-down -> make restart traefik.")
+                print("  ℹ️  If the bouncer plugin needs bumping too, this script reports it above")
+                print("      and syncs traefik-build/versions.conf on apply.")
+                print("  Details: docs/CANARY.md §2.2 and traefik-build/README.md.")
+            else:  # artifact — cur is the full runtime image string
+                new_image = cur.rsplit(':', 1)[0] + ':' + latest
+                print(f"  A newer compiled-edge artifact is published: {cur} -> {latest}.")
+                print("  👉 Validate it on the canary first:")
+                print(f"     CANARY_IMAGE={new_image} make canary && make canary-test && make canary-down")
+                print("  👉 Then swap: set TRAEFIK_IMAGE in .env and apply:")
+                print(f"     TRAEFIK_IMAGE={new_image}  (in .env) -> make start && make audit")
+                print("  ⚠️  On RE-swaps of an existing local tag, 'docker pull' the image first —")
+                print("      compose never re-pulls an existing local tag (docs/CANARY.md §2.2).")
         print("=" * 105)
 
 if __name__ == "__main__":
