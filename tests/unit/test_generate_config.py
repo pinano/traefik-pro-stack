@@ -690,6 +690,9 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
         env['REDIS_PASSWORD'] = 'test-redis-pass'
         env['CROWDSEC_ENABLE'] = crowdsec_enable
         env['CROWDSEC_BOUNCER_ENABLE'] = crowdsec_enable
+        # No docker containers exist in the test env: pin the bouncer hosts so
+        # the generator doesn't fail on unresolvable crowdsec/redis IPs.
+        env['CROWDSEC_PINNED_IP'] = '172.26.0.3'
         env['DOMAIN'] = 'example.com'
         env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
 

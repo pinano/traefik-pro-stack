@@ -52,6 +52,9 @@ def test_tag_resolver_uses_running_container_image_when_env_tag_missing(tmp_path
     fake_docker.chmod(0o755)
 
     env = os.environ.copy()
+    # No docker containers exist under the test project name: pin the bouncer
+    # hosts so the generator doesn't abort on unresolvable crowdsec/redis IPs.
+    env['CROWDSEC_PINNED_IP'] = '172.26.0.3'
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env.pop("STACK_DASHBOARD_TAG", None)
     env.pop("STACK_WATCHDOG_TAG", None)
@@ -96,6 +99,9 @@ def test_tag_resolver_falls_back_to_docker_images_when_no_container(tmp_path):
     fake_docker.chmod(0o755)
 
     env = os.environ.copy()
+    # No docker containers exist under the test project name: pin the bouncer
+    # hosts so the generator doesn't abort on unresolvable crowdsec/redis IPs.
+    env['CROWDSEC_PINNED_IP'] = '172.26.0.3'
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["STACK_DASHBOARD_TAG"] = "stale-tag"
     env.pop("STACK_WATCHDOG_TAG", None)
@@ -132,6 +138,9 @@ def test_tag_resolver_keeps_existing_valid_tag(tmp_path):
     fake_docker.chmod(0o755)
 
     env = os.environ.copy()
+    # No docker containers exist under the test project name: pin the bouncer
+    # hosts so the generator doesn't abort on unresolvable crowdsec/redis IPs.
+    env['CROWDSEC_PINNED_IP'] = '172.26.0.3'
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["STACK_DASHBOARD_TAG"] = "v2026.11.26-good"
     env.pop("STACK_WATCHDOG_TAG", None)
@@ -301,6 +310,9 @@ def _setup_restart_workspace(
         "DOCKER_CALLS_LOG": str(log_file),
         "FAKE_PS_MODE": ps_mode,
         "STACK_RESTART_LOCK_DIR": str(lock_dir),
+        # The fake docker cannot answer `docker inspect` for real: pin the
+        # bouncer hosts so the generator doesn't abort (yaegi guard).
+        "CROWDSEC_PINNED_IP": "172.26.0.3",
     }
     return env, log_file, lock_dir
 
