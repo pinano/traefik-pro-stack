@@ -296,8 +296,9 @@ active. Logs: `make net-watcher-logs`.
 Request → [Redirect Regex (Index 0)] → (if match: 301/302 immediate return)
        → [UA Blacklist Router] → (if match: 403)
        → [CrowdSec Bouncer (CROWDSEC_BOUNCER_ENABLE=true; L7 bans + CAPTCHA +
-          + AppSec forwarding. ONE instance per captcha key set (fewer is
-          safer — see yaegi note))]
+          + AppSec forwarding. ONE instance per captcha key set — per-client
+          keys by design; concurrent instances are safe on the compiled edge,
+          see the yaegi note)]
        → [Slowloris Buffer]
        → [Security Headers]
        → [Error Pages (502-504)]
