@@ -39,8 +39,14 @@ fi
 # the compose phases (incident 2026-12-21: two concurrent 'make start' runs
 # collided recreating the same container). Exit code 75 (EX_TEMPFAIL) means
 # "skipped: another stack operation is already running".
+# Some hosts cannot write /run/lock (macOS): same /tmp fallback as
+# restart-internal.sh and the dashboard's _LOCK_FILE_CANDIDATES.
 LOCK_BASE="${STACK_RESTART_LOCK_DIR:-/run/lock}"
 mkdir -p "$LOCK_BASE" 2>/dev/null || true
+if [ ! -w "$LOCK_BASE" ]; then
+    LOCK_BASE="${TMPDIR:-/tmp}"
+    mkdir -p "$LOCK_BASE" 2>/dev/null || true
+fi
 LOCKFILE="${LOCK_BASE}/stack-restart.lock"
 if command -v flock >/dev/null 2>&1; then
     if ! touch "$LOCKFILE" 2>/dev/null; then
@@ -92,7 +98,7 @@ fi
 
 # Verify if DASHBOARD_INTERNAL is set but we are not in a container (L7)
 if [[ "$DASHBOARD_INTERNAL" == "true" ]]; then
-    if [ ! -f /.dockerenv ] && ! grep -q 'docker\|lxc' /proc/1/cgroup 2>/dev/null; then
+    if [ ! -f /.dockerenv ] && ! grep -qE 'docker|lxc' /proc/1/cgroup 2>/dev/null; then
         echo "   ⚠️ WARNING: DASHBOARD_INTERNAL=true was set in host environment. Ignoring container logic."
         export DASHBOARD_INTERNAL="false"
     fi

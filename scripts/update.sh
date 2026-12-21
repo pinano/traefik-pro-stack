@@ -77,7 +77,7 @@ if echo "$CHANGED" | grep -q '^docker-compose'; then
     echo "   📦 Auxiliary image bumps — recreated by 'make start', no special action."
 fi
 
-if echo "$CHANGED" | grep -q '^config/crowdsec/\|^config/traefik/'; then
+if echo "$CHANGED" | grep -Eq '^config/(crowdsec|traefik)/'; then
     echo "   🛡 Edge/CrowdSec config templates changed — they regenerate at 'make start'."
 fi
 
