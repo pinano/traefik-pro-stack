@@ -9,13 +9,18 @@
 
 ## 1. Why this exists
 
-The CrowdSec bouncer runs **interpreted by yaegi** inside Traefik. Bad
-version combinations (Traefik ↔ plugin) can deadlock the whole edge during
-config build — every domain returns 404 with an empty config. This happened
-twice on 2026-12-19/20 (incidents documented in `AGENTS.md` §7,
-`CROWDSEC_BOUNCER_ENABLE`). The trigger is subtle (concurrent middleware
+The CrowdSec bouncer runs **interpreted by yaegi** inside Traefik (official
+image). Bad version combinations (Traefik ↔ plugin) can deadlock the whole
+edge during config build — every domain returns 404 with an empty config.
+This happened twice on 2026-12-19/20 (incidents documented in `AGENTS.md`
+§7, `CROWDSEC_BOUNCER_ENABLE`). The trigger is subtle (concurrent middleware
 instantiation, DNS resolution inside the interpreted redis client), so it
 cannot be caught by reading release notes: it must be executed.
+
+> Hosts running the **natively-compiled edge** (`traefik-build/`, no yaegi)
+> have this deadlock class structurally removed — but the canary is still
+> mandatory there: it validates every **new compiled image** against the live
+> middleware config before any production swap (§2.2).
 
 The canary executes the exact production combination on a private network and
 validates the full remediation chain end-to-end:
@@ -37,7 +42,9 @@ make canary-test   # = ./scripts/canary.sh test  run the 4 checks
 make canary-down   # = ./scripts/canary.sh down  remove everything
 ```
 
-Typical upgrade flow (e.g. testing a new Traefik release):
+Typical upgrade flows — two paths depending on WHAT you are upgrading:
+
+### 2.1 Auxiliary images (official-image bump in a compose file)
 
 ```bash
 make check-updates                    # 1. discover newer image tags
@@ -47,6 +54,38 @@ make canary && make canary-test       # 3. prove the combination is safe
 make canary-down                      # 4. clean up
 make restart traefik                  # 5. only now deploy to production
 ```
+
+### 2.2 The natively-compiled edge (`traefik-build/`)
+
+The compiled edge does **not** bump through compose tags: its pins live in
+`traefik-build/versions.conf` (Traefik + bouncer plugin versions; policy:
+CVE-driven or every 2-3 months) and the `build-traefik` workflow builds it
+for both architectures, smoke-gates each one, and publishes to
+`ghcr.io/<owner>/traefik-compiled` **only when every gate is green**.
+
+```bash
+# 1. bump the pins in traefik-build/versions.conf, commit, push
+# 2. wait for the build-traefik workflow green (both legs + smoke + merge)
+# 3. validate the CI artifact on the canary BEFORE the swap:
+CANARY_IMAGE=ghcr.io/pinano/traefik-compiled:v3.8.3 make canary
+make canary-test                      # 200 + AppSec 403 + captcha E2E + API state
+make canary-down
+# 4. swap (~8-21s) — in .env: TRAEFIK_IMAGE=ghcr.io/pinano/traefik-compiled:v3.8.3
+make start
+make audit                            # edge invariants + full stack audit
+```
+
+Compiled-edge gotchas (details: `traefik-build/README.md`):
+
+- The canary static config **omits `experimental.plugins`** for compiled
+  images (the bouncer is embedded; declaring it would yaegi-download the same
+  module at boot). `canary.sh` handles this via the `CANARY_IMAGE` override —
+  any image whose name contains `traefik-compiled` gets the compiled variant.
+- `docker compose up` **never re-pulls an existing local tag**: on a re-swap,
+  `docker pull ghcr.io/<owner>/traefik-compiled:v3.8.3` first, or you will
+  boot a stale vintage under the same tag (healthy check fails).
+- Record the multi-arch digest printed by the merge job's step summary: it
+  identifies the exact bits a tag resolves to (BuildDate differs per build).
 
 `make check-updates` (`scripts/check-image-updates.py`) scans the compose
 files and queries the registries for newer tags matching each image's flavor
