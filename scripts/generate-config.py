@@ -2,6 +2,7 @@ import sys
 import os
 import copy
 import subprocess
+import time
 
 # Check for virtual environment redirection if dependencies are missing
 try:
@@ -95,7 +96,7 @@ TRAEFIK_CERT_RESOLVER = '' if IS_LOCAL_DEV else (get_env_safe('TRAEFIK_CERT_RESO
 # =============================================================================
 # CAPTCHA REGISTRY LOAD
 # =============================================================================
-def resolve_docker_ip(container: str, network: str):
+def resolve_docker_ip(container: str, network: str, attempts: int = 5, delay: float = 2.0):
     """Resolve a container's IP address on a docker network via the docker CLI.
 
     The bouncer plugin runs interpreted by yaegi, and DNS resolution from the
@@ -103,19 +104,30 @@ def resolve_docker_ip(container: str, network: str):
     2026-12-20, confirmed with goroutine dumps). Hostnames are therefore pinned
     to the container's current IP at generation time; regenerate the config
     after recreating the redis or crowdsec containers to refresh them.
+
+    Retries `attempts` times (containers may still be starting when the
+    generation runs). Returns None if the IP never resolves — callers must
+    fail loudly instead of pinning hostnames (see the bouncer block).
     """
-    try:
-        result = subprocess.run(
-            ['docker', 'inspect', container,
-             '--format',
-             '{{range $k, $v := .NetworkSettings.Networks}}'
-             '{{if eq $k "' + network + '"}}{{$v.IPAddress}}{{end}}{{end}}'],
-            capture_output=True, text=True, timeout=10,
-        )
-        ip = result.stdout.strip()
-        return ip or None
-    except Exception:
-        return None
+    for attempt in range(1, attempts + 1):
+        try:
+            result = subprocess.run(
+                ['docker', 'inspect', container,
+                 '--format',
+                 '{{range $k, $v := .NetworkSettings.Networks}}'
+                 '{{if eq $k "' + network + '"}}{{$v.IPAddress}}{{end}}{{end}}'],
+                capture_output=True, text=True, timeout=10,
+            )
+            ip = result.stdout.strip()
+            if ip:
+                return ip
+        except Exception:
+            pass
+        if attempt < attempts:
+            print(f"    ⏳ {container}: IP on network '{network}' not resolvable yet "
+                  f"(attempt {attempt}/{attempts}) — retrying in {delay:.0f}s")
+            time.sleep(delay)
+    return None
 
 
 captcha_registry = {}
@@ -953,13 +965,25 @@ def generate_configs():
         # Resolve container IPs at generation time (see resolve_docker_ip).
         # Container names derive from PROJECT_NAME (compose project prefix).
         project = get_env_safe('PROJECT_NAME', 'stack')
-        redis_ip = resolve_docker_ip(f'{project}-redis-1', 'anubis')
-        lapi_ip = resolve_docker_ip(f'{project}-crowdsec-1', 'crowdsec')
+        # CROWDSEC_PINNED_IP skips docker resolution (tests, exotic deployments):
+        # the same container IP serves LAPI (:8080), AppSec (:7422) and Redis (:6379).
+        pinned_ip = get_env_safe('CROWDSEC_PINNED_IP', '')
+        if pinned_ip:
+            redis_ip = lapi_ip = pinned_ip
+        else:
+            redis_ip = resolve_docker_ip(f'{project}-redis-1', 'anubis')
+            lapi_ip = resolve_docker_ip(f'{project}-crowdsec-1', 'crowdsec')
         if not (redis_ip and lapi_ip):
-            print("    ⚠️ Could not resolve crowdsec/redis IPs; using hostnames (yaegi deadlock risk)")
-        redis_host = f"{redis_ip}:6379" if redis_ip else 'redis:6379'
-        lapi_host = f"{lapi_ip}:8080" if lapi_ip else 'crowdsec:8080'
-        appsec_host = f"{lapi_ip}:7422" if lapi_ip else 'crowdsec:7422'
+            print("    ❌ Could not resolve live crowdsec/redis container IPs after retries.")
+            print("       The bouncer cannot run on hostnames: the yaegi-interpreted clients")
+            print("       deadlock on DNS, and a hostname-pinned config silently fail-opens")
+            print("       (bans and captcha not enforced). Start the containers and re-run:")
+            print("         docker compose up -d crowdsec redis && make start")
+            print("       Or pin them manually:  CROWDSEC_PINNED_IP=<container-ip> make start")
+            sys.exit(1)
+        redis_host = f"{redis_ip}:6379"
+        lapi_host = f"{lapi_ip}:8080"
+        appsec_host = f"{lapi_ip}:7422"
 
         # Base config for any CrowdSec middleware
         base_crowdsec_config = {
