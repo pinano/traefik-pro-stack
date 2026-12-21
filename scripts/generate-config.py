@@ -1032,10 +1032,15 @@ def generate_configs():
         # number of key sets small and prefer unifying captcha keys per host
         # when possible.
         if len(_captcha_sets) > 1:
+            if "traefik-compiled" in os.getenv("TRAEFIK_IMAGE", ""):
+                hint = ("the compiled edge has no yaegi interpreter, so the "
+                        "concurrency deadlock does not apply")
+            else:
+                hint = ("every extra concurrent plugin instance increases "
+                        "yaegi deadlock risk")
             print(
                 f"    ⚠️ {len(_captcha_sets)} distinct captcha key sets → "
-                f"{len(_captcha_sets) * 2 + 2} bouncer middlewares. Every extra "
-                f"concurrent plugin instance increases yaegi deadlock risk — "
+                f"{len(_captcha_sets) * 2 + 2} bouncer middlewares ({hint}) — "
                 f"prefer unifying the captcha keys per host."
             )
 
