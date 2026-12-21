@@ -74,10 +74,15 @@ else
 🌐 <b>${SERVER_DOMAIN}</b>
 
 ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+        # Hard timeout: a hung connection must not wedge this script (the
+        # crowdsec check holds a live-PID lock that would block every future
+        # cron run). Failures are logged, not silently discarded.
+        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
             -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null
+            --data-urlencode "text=${TEXT}" > /dev/null; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
+        fi
     }
 fi
 
@@ -257,6 +262,17 @@ fi
 BOUNCERS=$(docker exec "$CROWDSEC_CONTAINER" cscli bouncers list -o json 2>/dev/null)
 BOUNCER_COUNT=$(echo "$BOUNCERS" | jq 'length' 2>/dev/null || echo "0")
 
+# A transient listing failure must not look like "no bouncers": the self-heal
+# would delete the live bouncer and a failed re-add would leave its key gone
+# (LAPI 403 fail-open). Skip the delete/re-add and staleness paths instead.
+if [ "$BOUNCER_CHECK" = "1" ] && ! echo "$BOUNCERS" | jq -e 'type=="array"' >/dev/null 2>&1; then
+    echo "⚠️ Could not list bouncers from LAPI (transient docker/cscli failure) — skipping bouncer self-heal/staleness checks this run."
+    send_telegram "CrowdSec watchdog could not list bouncers from LAPI. Bouncer self-heal and staleness checks were skipped this run."
+    BOUNCER_CHECK=0
+    BOUNCERS="[]"
+    BOUNCER_COUNT="unknown"
+fi
+
 if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$CROWDSEC_LAPI_KEY" ]; then
     # Test API key validity
     HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Api-Key: $CROWDSEC_LAPI_KEY" http://crowdsec:8080/v1/decisions/stream?startup=true)
@@ -434,10 +450,19 @@ fi
 
 printf '%b\n' "${GREEN}📊 Alerts in last 24h: $ALERTS_24H${NC}"
 
+# A transient decisions fetch failure must not look like "zero active bans":
+# the reconciler would classify every cached key as an orphan and mass-delete
+# the ban cache. Only reconcile on a valid LAPI listing.
+RECONCILER_OK=1
+if ! echo "$DECISIONS" | jq -e 'type=="array"' >/dev/null 2>&1; then
+    RECONCILER_OK=0
+    echo "⚠️ Reconciler: could not fetch active decisions from LAPI — skipping cache reconciliation this run."
+fi
+
 # -------------------------------------------------------------------------
 # Active CrowdSec Redis Cache Reconciliation (Strategy B)
 # -------------------------------------------------------------------------
-if [ "$CROWDSEC_ENABLE" != "false" ] && [ -n "$REDIS_PASSWORD" ]; then
+if [ "$CROWDSEC_ENABLE" != "false" ] && [ -n "$REDIS_PASSWORD" ] && [ "$RECONCILER_OK" = "1" ]; then
     echo "🧹 Reconciler: Running cache check against Redis..."
     
     # 1. Locate Redis container
