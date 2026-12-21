@@ -265,7 +265,13 @@ cmd_test() {
     else
     echo "⏳ CAPTCHA E2E: adding captcha decision for $EXT_PROBE_IP..."
     CS_CONTAINER=$(docker ps --format '{{.Names}}' | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
-    docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test >/dev/null 2>&1
+    # Clean slate: the /.env AppSec probe above can feed alerts that a local
+    # profile turns into ban decisions on the probe IP, and any ban outranks
+    # the captcha decision (the Security Check page would never be served).
+    docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" >/dev/null 2>&1
+    if ! ADD_OUT=$(docker exec "$CS_CONTAINER" cscli decisions add -i "$EXT_PROBE_IP" -t captcha -d 2m -R canary-test 2>&1); then
+        echo "🚨 captcha decision add failed: $ADD_OUT"
+    fi
     sleep 20   # bouncer stream refresh runs every updateIntervalSeconds (15s)
     # Retry within the 2m decision validity: the captcha hook can also lag a
     # few seconds behind the stream refresh on a cold edge.
@@ -275,12 +281,14 @@ cmd_test() {
         echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check' && break
         sleep 10
     done
-    docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" -t captcha >/dev/null 2>&1
     if echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check'; then
         echo "✅ CAPTCHA E2E: Security Check page served for the captcha decision"
+        docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" >/dev/null 2>&1
     else
         echo "🚨 CAPTCHA E2E: expected the Security Check page — got:"
         echo "$CAPTCHA" | head -3
+        echo "🚨 decisions still active on the probe IP (a ban outranks the captcha):"
+        docker exec "$CS_CONTAINER" cscli decisions list -i "$EXT_PROBE_IP" 2>&1 | head -8
         echo "🚨 canary-traefik bouncer errors (last 3 min):"
         docker logs "$CT" --since 3m 2>&1 | grep -iE "error|panic|crowdsec|captcha" | tail -15
         if docker logs "$CT" --since 3m 2>&1 | grep -q 'redisUnreachable=true'; then
