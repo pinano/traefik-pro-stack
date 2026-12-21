@@ -3,6 +3,11 @@
 #
 # Triggered by: changes under traefik-build/ on main or feat/compiled-traefik,
 # or manually (workflow_dispatch). Build pins live in traefik-build/versions.conf.
+#
+# Safety rails:
+# - the linux/amd64 image is smoke-tested BEFORE anything is pushed;
+# - the plugin version in versions.conf is checked against traefik.yaml.template;
+# - concurrency group prevents two runs racing on the same tags.
 
 name: build-traefik
 
@@ -18,6 +23,10 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: build-traefik
+  cancel-in-progress: true
+
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/traefik-compiled
 
@@ -26,9 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Read build pins (versions.conf)
+      - name: Read build pins (versions.conf) + verify template sync
         id: pins
         run: |
           source traefik-build/versions.conf
@@ -36,22 +45,53 @@ jobs:
           echo "go=${GO_VERSION}"                  >> "$GITHUB_OUTPUT"
           echo "plugin_repo=${PLUGIN_CROWDSEC_REPO}"     >> "$GITHUB_OUTPUT"
           echo "plugin_version=${PLUGIN_CROWDSEC_VERSION}" >> "$GITHUB_OUTPUT"
+          # The compiled image and the yaegi runtime (traefik.yaml.template) must
+          # embed/load the SAME plugin version — otherwise a phase-2 host runs
+          # bouncer vX while the template would yaegi-load vY (silent drift).
+          if ! grep -Fq "\"${PLUGIN_CROWDSEC_VERSION}\"" config/traefik/traefik.yaml.template; then
+            echo "::error::plugin ${PLUGIN_CROWDSEC_VERSION} (versions.conf) not referenced in config/traefik/traefik.yaml.template — bump both in sync"
+            exit 1
+          fi
+          COMMIT="$(git ls-remote https://github.com/traefik/traefik.git "${TRAEFIK_VERSION}" | cut -f1)"
+          echo "traefik_commit=${COMMIT}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU (arm64 emulation)
-        uses: docker/setup-qemu-action@v3
+      - name: Set up QEMU (runtime-stage apk for arm64)
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Login to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Native-platform build first, loaded locally and smoke-tested BEFORE any
+      # push: a red smoke test fails the job and nothing reaches GHCR.
+      - name: Build for smoke test (linux/amd64, native)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: traefik-build
+          platforms: linux/amd64
+          load: true
+          build-args: |
+            GO_VERSION=${{ steps.pins.outputs.go }}
+            TRAEFIK_VERSION=${{ steps.pins.outputs.traefik }}
+            TRAEFIK_COMMIT=${{ steps.pins.outputs.traefik_commit }}
+            PLUGIN_CROWDSEC_REPO=${{ steps.pins.outputs.plugin_repo }}
+            PLUGIN_CROWDSEC_VERSION=${{ steps.pins.outputs.plugin_version }}
+          tags: traefik-compiled:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test (asserts native registration + enforcement)
+        run: traefik-build/smoke-test/run.sh traefik-compiled:smoke
+
       - name: Build and push (linux/amd64 + linux/arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
         with:
           context: traefik-build
           platforms: linux/amd64,linux/arm64
@@ -59,18 +99,22 @@ jobs:
           build-args: |
             GO_VERSION=${{ steps.pins.outputs.go }}
             TRAEFIK_VERSION=${{ steps.pins.outputs.traefik }}
+            TRAEFIK_COMMIT=${{ steps.pins.outputs.traefik_commit }}
             PLUGIN_CROWDSEC_REPO=${{ steps.pins.outputs.plugin_repo }}
             PLUGIN_CROWDSEC_VERSION=${{ steps.pins.outputs.plugin_version }}
           tags: |
             ${{ env.IMAGE }}:${{ steps.pins.outputs.traefik }}
             ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Job summary
         run: |
           {
-            echo "🖼️ Published **${{ env.IMAGE }}:${{ steps.pins.outputs.traefik }}** (+ latest)"
+            echo "🖼️ Published **${{ env.IMAGE }}:${{ steps.pins.outputs.traefik }}** (+ latest, + sha-${GITHUB_SHA})"
             echo "Platforms: linux/amd64 + linux/arm64"
-            echo "Traefik ${{ steps.pins.outputs.traefik }}, bouncer plugin ${{ steps.pins.outputs.plugin_version }}"
+            echo "Traefik ${{ steps.pins.outputs.traefik }} (commit ${{ steps.pins.outputs.traefik_commit }}), bouncer plugin ${{ steps.pins.outputs.plugin_version }}"
+            echo "Multi-arch digest: \`${{ steps.build.outputs.digest }}\`"
+            echo "> Record the digest next to the host rollout: it identifies the exact bits a tag resolves to (BuildDate differs between builds)."
           } >> "$GITHUB_STEP_SUMMARY"
