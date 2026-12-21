@@ -22,6 +22,8 @@ on:
     paths:
       - 'traefik-build/**'
       - '.github/workflows/build-traefik.yml'
+    paths-ignore:
+      - '**.md'
 
 permissions:
   contents: read
