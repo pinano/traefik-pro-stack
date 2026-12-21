@@ -186,14 +186,14 @@ validate_env() {
         if [ $trivial_passwords -gt 0 ]; then
             echo ""
             echo "🛑 Trivial passwords detected for a non-local environment. Please update your .env."
-            exit 1
+            return 1
         fi
     fi
 
     if [ $error_count -gt 0 ]; then
         echo ""
         echo "🛑 Validation failed with $error_count errors. Please fix your .env file."
-        exit 1
+        return 1
     fi
     echo "   ✅ Environment configuration valid."
 }
@@ -201,11 +201,11 @@ validate_env() {
 # Run validation immediately in the parent shell to properly handle failures (exit codes).
 # Use a temporary file to keep the indented output without running in a subshell pipeline.
 VAL_OUT=$(mktemp)
-validate_env > "$VAL_OUT" 2>&1
-VAL_STATUS=$?
-sed 's/^/   /' "$VAL_OUT"
-rm -f "$VAL_OUT"
-if [ $VAL_STATUS -ne 0 ]; then
+if ! validate_env > "$VAL_OUT" 2>&1; then
+    sed 's/^/   /' "$VAL_OUT"
+    rm -f "$VAL_OUT"
     exit 1
 fi
+sed 's/^/   /' "$VAL_OUT"
+rm -f "$VAL_OUT"
 

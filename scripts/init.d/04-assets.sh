@@ -11,15 +11,14 @@ if ! command -v update_env_var &>/dev/null; then
         if [[ "$new_val" =~ [[:space:]] ]] && [[ ! "$new_val" =~ ^\".*\"$ ]] && [[ ! "$new_val" =~ ^\'.*\'$ ]]; then
             new_val="\"$new_val\""
         fi
-        local TMP_ENV=$(mktemp)
+        local TMP_ENV=$(mktemp "${ENV_FILE}.XXXXXX")
         NEW_VAL="$new_val" awk -v name="$var_name" '
             BEGIN { FS="="; val=ENVIRON["NEW_VAL"]; found=0 }
             $1 == name { print name "=" val; found=1; next }
             { print }
             END { if (found == 0) print name "=" val }
         ' "$ENV_FILE" > "$TMP_ENV"
-        cat "$TMP_ENV" > "$ENV_FILE"
-        rm "$TMP_ENV"
+        mv -f "$TMP_ENV" "$ENV_FILE"
     }
 fi
 

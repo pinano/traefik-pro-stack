@@ -36,6 +36,10 @@ set -e  # Exit on any error
 
 cleanup() {
     set +e
+    # Release the mkdir-based mutex (flock releases automatically on exit).
+    if [ -n "${STACK_LOCKDIR:-}" ]; then
+        rm -rf "${STACK_LOCKDIR}" 2>/dev/null
+    fi
     if [ -t 0 ]; then
         tput cnorm 2>/dev/null || true
         stty echo 2>/dev/null || true
@@ -44,6 +48,34 @@ cleanup() {
 }
 
 trap cleanup EXIT INT TERM
+
+# ─── Mutex: one stack operation at a time ───────────────────────────────────
+# Same lockfile as start.sh / restart-internal.sh: a concurrent 'make start'
+# may be recreating containers — racing it with 'down --remove-orphans' would
+# remove containers being created. Exit code 75 (EX_TEMPFAIL) means
+# "skipped: another stack operation is already running".
+LOCK_BASE="${STACK_RESTART_LOCK_DIR:-/run/lock}"
+mkdir -p "$LOCK_BASE" 2>/dev/null || true
+if [ ! -w "$LOCK_BASE" ]; then
+    LOCK_BASE="${TMPDIR:-/tmp}"
+    mkdir -p "$LOCK_BASE" 2>/dev/null || true
+fi
+if command -v flock >/dev/null 2>&1; then
+    if touch "${LOCK_BASE}/stack-restart.lock" 2>/dev/null; then
+        exec 200>"${LOCK_BASE}/stack-restart.lock"
+        if ! flock -n 200; then
+            echo "⚠️ Another stack operation (start/restart/stop) is already running. Skipping concurrent stop (exit 75)."
+            exit 75
+        fi
+    fi
+else
+    # macOS bash 3.2 fallback (no flock): mkdir is atomic.
+    STACK_LOCKDIR="${LOCK_BASE}/stack-restart.lockdir"
+    if ! mkdir "$STACK_LOCKDIR" 2>/dev/null; then
+        echo "⚠️ Another stack operation (start/restart/stop) is already running. Skipping concurrent stop (exit 75)."
+        exit 75
+    fi
+fi
 
 # =============================================================================
 # PHASE 2: Build Compose File List

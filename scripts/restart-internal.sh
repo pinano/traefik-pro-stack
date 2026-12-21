@@ -137,7 +137,10 @@ PROFILES_OUT="./config/crowdsec/profiles.yaml"
 CAPTCHA_KEYS_CSV="./config/crowdsec/captcha_keys.csv"
 
 if [ -f "$PROFILES_BASE" ]; then
-    TMP_PROFILES=$(mktemp)
+    # Same-filesystem mktemp: mv below must stay atomic (a /tmp temp file on
+    # a different filesystem would fall back to copy+unlink and CrowdSec's
+    # watcher could read a half-written profiles.yaml).
+    TMP_PROFILES=$(mktemp ./config/crowdsec/.profiles.yaml.XXXXXX)
     cp "$PROFILES_BASE" "$TMP_PROFILES"
 
     # Inject CAPTCHA profile if captcha_keys.csv has active entries

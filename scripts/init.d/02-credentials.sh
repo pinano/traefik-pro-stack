@@ -47,16 +47,17 @@ update_env_var() {
 
     # If different (or doesn't exist), update the line safely using awk + ENVIRON
     # This handles ALL special characters (\, |, &, quotes) without delimiter hell.
-    local TMP_ENV=$(mktemp)
+    # Atomic write: temp file beside the target (same filesystem) + mv,
+    # so a crash mid-write can never truncate the real .env (all secrets).
+    local TMP_ENV=$(mktemp "${ENV_FILE}.XXXXXX")
     NEW_VAL="$new_val" awk -v name="$var_name" '
         BEGIN { FS="="; val=ENVIRON["NEW_VAL"]; found=0 }
         $1 == name { print name "=" val; found=1; next }
         { print }
         END { if (found == 0) print name "=" val }
     ' "$ENV_FILE" > "$TMP_ENV"
-    
-    cat "$TMP_ENV" > "$ENV_FILE"
-    rm "$TMP_ENV"
+
+    mv -f "$TMP_ENV" "$ENV_FILE"
     chmod 600 "$ENV_FILE"
 }
 
