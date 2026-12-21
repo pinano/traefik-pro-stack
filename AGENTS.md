@@ -449,7 +449,9 @@ git push                        # 5. release when stable
 make release                    # once the canary host is stable: VERSION + CHANGELOG + tag
 git push origin main --tags     # publish (create the GitHub release object from the tag)
 make update                     # OTHER hosts adopt a release: fetch + checkout the
-                                # highest tag + interactive rebuild — never git pull
+                                # highest tag + interactive rebuild — never git pull.
+                                # It briefs the release content (new compiled edge
+                                # vs auxiliary bumps) and auto-migrates PG majors
 make rollback                   # list recent tags and roll back
 ```
 

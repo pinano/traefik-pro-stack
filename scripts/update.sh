@@ -48,6 +48,40 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
 fi
 
 # ==============================================================================
+# RELEASE CONTENT BRIEFING: not every release needs the same follow-up.
+# ==============================================================================
+# Classify what the release contains so the operator knows what to expect:
+# a new compiled edge needs a docker pull BEFORE applying (compose never
+# re-pulls existing local tags), auxiliary image bumps need nothing special,
+# and PostgreSQL majors are auto-migrated further below.
+CHANGED=$(git diff --name-only "$CURRENT_COMMIT" "$TARGET_COMMIT" 2>/dev/null || true)
+
+echo ""
+echo "📋 Release content briefing ($CURRENT_TAG -> $LATEST_TAG):"
+
+if echo "$CHANGED" | grep -q '^traefik-build/versions.conf$'; then
+    OLD_V=$(git show "$CURRENT_COMMIT:traefik-build/versions.conf" 2>/dev/null | grep '^TRAEFIK_VERSION=' | cut -d= -f2)
+    NEW_V=$(git show "$TARGET_TAG:traefik-build/versions.conf" | grep '^TRAEFIK_VERSION=' | cut -d= -f2)
+    echo "   🧱 NEW COMPILED EDGE: Traefik ${OLD_V:-?} -> ${NEW_V:-?} (canary-validated at release time)."
+    CUR_IMAGE=$(grep -E '^TRAEFIK_IMAGE=' .env 2>/dev/null | cut -d= -f2)
+    if echo "$CUR_IMAGE" | grep -q 'traefik-compiled'; then
+        echo "      Refresh the local image tag BEFORE applying (compose never re-pulls):"
+        echo "         docker pull $CUR_IMAGE"
+    else
+        echo "      (this host runs the official image: no TRAEFIK_IMAGE in .env —"
+        echo "       the compiled edge is adopted via docs/CANARY.md §2.2)"
+    fi
+fi
+
+if echo "$CHANGED" | grep -q '^docker-compose'; then
+    echo "   📦 Auxiliary image bumps — recreated by 'make start', no special action."
+fi
+
+if echo "$CHANGED" | grep -q '^config/crowdsec/\|^config/traefik/'; then
+    echo "   🛡 Edge/CrowdSec config templates changed — they regenerate at 'make start'."
+fi
+
+# ==============================================================================
 # POSTGRESQL UPGRADE DETECTION & MIGRATION
 # ==============================================================================
 # Detect if the target release updates PostgreSQL across major versions.
