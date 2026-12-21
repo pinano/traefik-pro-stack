@@ -12,7 +12,11 @@ ARG GO_VERSION=1.27.5
 # The builder runs on BUILDPLATFORM (native, no QEMU emulation at all): with
 # CGO_ENABLED=0 the Go cross-compile to TARGETARCH is free, and the webui
 # assets are architecture-independent. Only the runtime stage is target-native.
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS builder
+# Base images are pinned by MULTI-ARCH index digest (works for both amd64 and
+# arm64 runners). Bump the digest TOGETHER with GO_VERSION — a tag/digest
+# mismatch fails the build loudly instead of silently pulling mutated bits.
+# Digest of golang:1.27.5-alpine (2026-12-21):
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 ARG TRAEFIK_VERSION
 ARG PLUGIN_CROWDSEC_REPO
@@ -71,7 +75,8 @@ RUN set -eux; \
       -o ./dist/linux/${TARGETARCH}/traefik ./cmd/traefik
 
 # Runtime image: same shape as the official one (binary + certs + tzdata).
-FROM alpine:3.25
+# Pinned by multi-arch index digest (2026-12-21) — bump with the tag together.
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache --no-progress ca-certificates tzdata
 ARG TARGETARCH
 # Binary at /usr/local/bin/traefik (like the official image): the production
