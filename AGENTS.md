@@ -416,21 +416,45 @@ make upgrade-postgres [VERSION=...]  # PostgreSQL upgrade (no arg: migrates to t
 make help             # Full list of commands
 ```
 
-### Upgrading Traefik or the bouncer plugin — the mandatory workflow
+### Upgrading images, releasing, rolling out — the mandatory workflows
 
-Never bump an image tag and restart production directly. The bouncer runs
-interpreted by yaegi and bad version combinations deadlock the whole edge
-(incidents 2026-12-19/20). Always:
+**Auxiliary images (everything but the edge)** — never bump a tag and restart production blindly:
 
 ```bash
 make check-updates              # 1. discover newer tags (compose files vs registries)
-# 2. bump the tag locally (compose file / plugin version)
-make canary && make canary-test # 3. prove the combination on a disposable edge
-make canary-down                # 4. clean up
-make restart traefik            # 5. deploy to production only after CANARY PASSED
+# 2. review & commit the bumped compose files
+make start                      # 3. recreate only the affected containers
+make audit                      # 4. invariants
+git push                        # 5. release when stable
 ```
 
-Details, topology and gotchas: [docs/CANARY.md](docs/CANARY.md).
+**The edge (Traefik + bouncer plugin) — two eras:**
+
+- *Official image (yaegi) hosts*: bad Traefik ↔ plugin combinations deadlock
+  the whole edge (incidents 2026-12-19/20). Bump the compose tag / plugin
+  version, then: `make canary && make canary-test` → `make canary-down` →
+  `make restart traefik` only after CANARY PASSED.
+- *Compiled edge (`traefik-build/`, no yaegi)*: pins live in
+  `traefik-build/versions.conf` (policy: CVE-driven or every 2-3 months).
+  Bump → push → wait for the `build-traefik` workflow green (it smoke-gates
+  BOTH architectures before publishing anything) → validate the CI artifact
+  on the canary (`CANARY_IMAGE=ghcr.io/<owner>/traefik-compiled:<tag>
+  make canary`) → swap via `TRAEFIK_IMAGE` in `.env` + `make start` +
+  `make audit`. On re-swaps, `docker pull` the tag first (compose never
+  re-pulls existing local tags).
+
+**Codebase releases are a separate cycle from image upgrades:**
+
+```bash
+make release                    # once the canary host is stable: VERSION + CHANGELOG + tag
+git push origin main --tags     # publish (create the GitHub release object from the tag)
+make update                     # OTHER hosts adopt a release: fetch + checkout the
+                                # highest tag + interactive rebuild — never git pull
+make rollback                   # list recent tags and roll back
+```
+
+Details, topology and gotchas: [docs/CANARY.md](docs/CANARY.md) (canary and the
+compiled-edge swap) and [traefik-build/README.md](traefik-build/README.md).
 
 ### Diagnosing `acme.json` (schema gotcha)
 

@@ -142,6 +142,7 @@ help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2 } /^##@ / { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 	@echo ""
 	@echo "🔄 Updating image versions? Mandatory flow (yaegi deadlock guard): make check-updates help"
+	@echo "🚀 Publishing a release or onboarding a host? make release → git push origin main --tags → make update on the host (docs/CANARY.md)"
 
 help-%:
 	@awk -v target=$* ' \
@@ -209,6 +210,10 @@ rollback: ## Interactively list recent versions and rollback to a specific one
 ##   make canary && make canary-test    # 3. prove the combination is safe
 ##   make canary-down                   # 4. clean up
 ##   make restart traefik               # 5. only now deploy to production
+## The natively-compiled edge does NOT bump through compose tags: its pins
+## live in traefik-build/versions.conf, the build-traefik workflow builds and
+## smoke-publishes it to GHCR, and the swap is TRAEFIK_IMAGE + 'make start'
+## (docs/CANARY.md §2.2).
 ## Note: 'make update' upgrades the CODEBASE to a release tag; this command
 ## is about IMAGE tags. New images always go through the canary first.
 .PHONY: check-updates
