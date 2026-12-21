@@ -57,7 +57,7 @@ fi
 CHANGED=$(git diff --name-only "$CURRENT_COMMIT" "$TARGET_COMMIT" 2>/dev/null || true)
 
 echo ""
-echo "📋 Release content briefing ($CURRENT_TAG -> $LATEST_TAG):"
+echo "📋 Release content briefing (${CURRENT_TAG:-HEAD} -> $LATEST_TAG):"
 
 if echo "$CHANGED" | grep -q '^traefik-build/versions.conf$'; then
     OLD_V=$(git show "$CURRENT_COMMIT:traefik-build/versions.conf" 2>/dev/null | grep '^TRAEFIK_VERSION=' | cut -d= -f2)
