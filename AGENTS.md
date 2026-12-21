@@ -386,7 +386,7 @@ Two audit WARNs are intentional design decisions, not oversights:
 | Forgetting to add a domain to the Turnstile widget configuration | CAPTCHA will fail to load on that domain, acting as an unresolvable ban for affected users. |
 | "Fixing" the `chmod 777` fallback in `start.sh` for `./data` | It is intentional. Without `sudo`, `chown 472:472` fails. 777 ensures non-root containers (Grafana/Loki) can write. Do not change it to 775. |
 | Using `sed` to replace secrets or emails with special characters | Use Python's `str.replace` or literal string substitution in `init.d/` to prevent syntax errors with `#`, `/`, `&`, or quotes |
-| Bypassing the `restart-internal.sh` mutex | `restart-internal.sh` uses a file lock at `/tmp/stack-restart.lock` to prevent race conditions during concurrent YAML generation |
+| Bypassing the stack mutex | `start.sh` and `restart-internal.sh` share the file lock at `/run/lock/stack-restart.lock` (exit 75 when busy) so concurrent `make start` / restarts / dashboard soft-restarts cannot race the compose phases |
 
 ### Useful Commands
 
@@ -634,7 +634,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Recurring security/performance audit (`make audit`) | ✅ Done | `scripts/audit.sh`, `docs/SECURITY-AUDIT-CHECKLIST.md`, `docs/audits/` |
 | Dashboard credentials fail-closed (no trivial passwords outside local) | ✅ Done | `config/dashboard/blueprints/auth.py` |
 | Anubis per-instance headroom (256M/0.5 CPU) + host-RAM worst-case warning | ✅ Done | `docker-compose-anubis-base.yaml`, `.env.dist`, `generate-config.py` |
-| Restart mutex lockfile in `/run/lock` + distinguishable exit code 75 | ✅ Done | `scripts/restart-internal.sh` |
+| Restart mutex lockfile in `/run/lock` + distinguishable exit code 75 (shared by `start.sh` and `restart-internal.sh`: one stack operation at a time) | ✅ Done | `scripts/start.sh`, `scripts/restart-internal.sh` |
 | Boot-time permission policy (exec bits on bind-mounted scripts, secret-file modes, Prometheus data dir owned by `HOST_UID`) | ✅ Done | `scripts/init.d/04-permissions.sh`, `scripts/init.d/04-assets.sh` |
 | Auto-generated `@docker` routers isolated from public entryPoints (`asDefault` loopback sink, unmatchable `defaultRule`, `websecure` default TLS) | ✅ Done | `traefik.yaml.template`, `scripts/audit.sh`, `test_traefik_static_hardening.py` |
 | Network segmentation: `admin`/`observability`/`<project>_app` planes; panels and telemetry off the edge network; Traefik auto-attach via `ensure-networks.sh` + dashboard apply-flow sync | ✅ Done | `docker-compose-*.yaml`, `scripts/ensure-networks.sh`, `config/dashboard/utils/system.py` |
