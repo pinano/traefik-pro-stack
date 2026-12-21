@@ -214,6 +214,19 @@ replacements = {
 }
 for placeholder, value in replacements.items():
     content = content.replace(placeholder, value)
+
+# Compiled edge (TRAEFIK_IMAGE contains 'traefik-compiled'): the bouncer is
+# embedded in the binary — declaring experimental.plugins would make traefik
+# yaegi-download the same module needlessly at boot (the embedded registry is
+# checked before any yaegi machinery, so the block is simply not needed).
+if "traefik-compiled" in os.getenv("TRAEFIK_IMAGE", ""):
+    lines = content.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("experimental:"):
+            lines = lines[:i]
+            break
+    content = "\n".join(lines).rstrip("\n") + "\n"
+
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     f.write(content)
 ' "$TMP_TRAEFIK"

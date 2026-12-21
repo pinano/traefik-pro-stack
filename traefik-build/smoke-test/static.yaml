@@ -1,0 +1,15 @@
+# Minimal static config for the compiled-plugin smoke test.
+# Note: NO experimental.plugins block — that is the point: the embedded plugin
+# must register natively without any yaegi machinery in the static config.
+log:
+  level: DEBUG
+
+api: {}
+
+entryPoints:
+  web:
+    address: ":8080"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic

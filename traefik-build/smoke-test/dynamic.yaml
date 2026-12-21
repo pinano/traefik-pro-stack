@@ -1,0 +1,29 @@
+http:
+  routers:
+    # Exposes the internal verification API on the `web` entrypoint (the
+    # api@internal router only binds the `traefik` entrypoint by default).
+    smoke-api:
+      rule: "PathPrefix(`/api`)"
+      service: api@internal
+      priority: 100
+
+    # Through the bouncer: with the LAPI unreachable, live mode enforces
+    # fail-closed (403) — which is exactly what the smoke test asserts.
+    smoke-protected:
+      rule: "PathPrefix(`/`)"
+      service: noop@internal
+      middlewares:
+        - crowdsec-smoke
+
+  middlewares:
+    crowdsec-smoke:
+      plugin:
+        crowdsec:
+          enabled: true
+          logLevel: DEBUG
+          crowdsecMode: live
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: 127.0.0.1:1 # unreachable on purpose: no LAPI in the smoke container
+          crowdsecLapiKey: smoke-test-key
+          forwardedHeadersTrustedIPs:
+            - 10.0.0.0/8

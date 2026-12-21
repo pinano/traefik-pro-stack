@@ -54,11 +54,24 @@ cmd_up() {
     rm -rf "$CANARY_DIR" 2>/dev/null || sudo -n rm -rf "$CANARY_DIR" 2>/dev/null
     mkdir -p "$CANARY_DIR"
 
-    # 1. Prod image tag (true version parity)
-    PROD_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
-    [ -n "$PROD_CT" ] || die "prod traefik container not running"
-    IMAGE=$(docker inspect "$PROD_CT" --format '{{.Config.Image}}')
-    echo "🐧 Canary image: $IMAGE (same as prod)"
+    # 1. Canary image: CANARY_IMAGE override (e.g. the compiled edge before a
+    #    phase-2 swap) or prod's running image (true version parity)
+    if [ -n "${CANARY_IMAGE:-}" ]; then
+        IMAGE="${CANARY_IMAGE}"
+        echo "🐧 Canary image: $IMAGE (CANARY_IMAGE override)"
+    else
+        PROD_CT=$(docker ps -aq --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
+        [ -n "$PROD_CT" ] || die "prod traefik container not running"
+        IMAGE=$(docker inspect "$PROD_CT" --format '{{.Config.Image}}')
+        echo "🐧 Canary image: $IMAGE (same as prod)"
+    fi
+    # Compiled image (bouncer embedded): the canary static config must NOT
+    # declare experimental.plugins — traefik would yaegi-download the same
+    # module needlessly; the embedded registry needs no declaration.
+    case "$IMAGE" in
+        *traefik-compiled*) export CANARY_COMPILED=1 ;;
+        *) export CANARY_COMPILED=0 ;;
+    esac
 
     # 2. Extract the live crowdsec middleware + plugin version from prod config
     "$PY" - "$CANARY_DIR" <<'EOF' || die "config extraction failed (is the bouncer enabled?)"
@@ -71,9 +84,7 @@ if not mw:
     sys.exit(2)
 with open('config/traefik/traefik-generated.yaml') as f:
     st = yaml.safe_load(f)
-plugin = (st.get('experimental', {}) or {}).get('plugins', {}).get('crowdsec')
-if not plugin:
-    sys.exit(3)
+compiled = os.getenv('CANARY_COMPILED') == '1'
 canary_dyn = {'http': {
     'routers': {
         'canary': {
@@ -98,8 +109,13 @@ canary_st = {
     'api': {},
     'log': {'level': 'WARN'},
     'providers': {'file': {'directory': '/etc/traefik/dynamic'}},
-    'experimental': {'plugins': {'crowdsec': plugin}},
 }
+if not compiled:
+    # Official (yaegi) image: declare the plugin exactly as prod does.
+    plugin = (st.get('experimental', {}) or {}).get('plugins', {}).get('crowdsec')
+    if not plugin:
+        sys.exit(3)
+    canary_st['experimental'] = {'plugins': {'crowdsec': plugin}}
 with open(os.path.join(outdir, 'dynamic.yaml'), 'w') as f:
     yaml.safe_dump(canary_dyn, f, sort_keys=False)
 with open(os.path.join(outdir, 'static.yaml'), 'w') as f:
