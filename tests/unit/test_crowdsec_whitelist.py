@@ -87,7 +87,7 @@ def test_cli_add_list_remove_uses_csv_keeps_env_readonly_and_writes_yaml(tmp_pat
     assert "198.51.100.0/24,Office VPN" in csv_text
 
     # ip-whitelist.yaml merges built-in + whitelist.csv + .env
-    wl_yaml = tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml"
+    wl_yaml = tmp_path / "config" / "crowdsec" / "s02-enrich" / "ip-whitelist.yaml"
     assert wl_yaml.exists()
     assert (wl_yaml.stat().st_mode & 0o777) == 0o644
     parsed = yaml.safe_load(wl_yaml.read_text(encoding="utf-8"))
@@ -158,7 +158,7 @@ def test_disabled_csv_rows_excluded_from_yaml_and_sync_works(tmp_path):
         text=True,
     )
     assert res_sync.returncode == 0, res_sync.stderr
-    wl_yaml = tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml"
+    wl_yaml = tmp_path / "config" / "crowdsec" / "s02-enrich" / "ip-whitelist.yaml"
     parsed = yaml.safe_load(wl_yaml.read_text(encoding="utf-8"))
     assert "203.0.113.20" in parsed["whitelist"]["ip"]
     assert "203.0.113.21" not in parsed["whitelist"]["ip"]

@@ -223,7 +223,7 @@ def _setup_restart_workspace(
         if name.endswith(".sh"):
             dst.chmod(0o755)
 
-    (tmp_path / "config" / "crowdsec" / "parsers").mkdir(parents=True)
+    (tmp_path / "config" / "crowdsec" / "s02-enrich").mkdir(parents=True)
     (tmp_path / "config" / "anubis").mkdir(parents=True)
     (tmp_path / "config" / "traefik" / "dynamic-config").mkdir(parents=True)
 
@@ -325,11 +325,11 @@ def test_restart_internal_full_end_to_end_and_idempotent_reload(tmp_path):
     assert (tmp_path / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml").exists()
     profiles_text = (tmp_path / "config" / "crowdsec" / "profiles.yaml").read_text(encoding="utf-8")
     assert "name: captcha_remediation" in profiles_text
-    wl_yaml = (tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml").read_text(encoding="utf-8")
+    wl_yaml = (tmp_path / "config" / "crowdsec" / "s02-enrich" / "ip-whitelist.yaml").read_text(encoding="utf-8")
     assert "203.0.113.10" in wl_yaml
     assert (tmp_path / "docker-compose-anubis-generated.yaml").exists()
     assert ((tmp_path / "config" / "crowdsec" / "captcha_keys.csv").stat().st_mode & 0o777) == 0o600
-    assert ((tmp_path / "config" / "crowdsec" / "parsers" / "ip-whitelist.yaml").stat().st_mode & 0o777) == 0o644
+    assert ((tmp_path / "config" / "crowdsec" / "s02-enrich" / "ip-whitelist.yaml").stat().st_mode & 0o777) == 0o644
 
     calls1 = log_file.read_text(encoding="utf-8").splitlines()
     assert any("exec cs-123 kill -HUP 1" in c for c in calls1)
