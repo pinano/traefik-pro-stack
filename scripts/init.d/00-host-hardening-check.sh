@@ -24,7 +24,7 @@
 # =============================================================================
 
 # Skip if running inside a container — we can't inspect the host kernel
-if [ -f /.dockerenv ] || grep -q 'docker\|lxc' /proc/1/cgroup 2>/dev/null; then
+if [ -f /.dockerenv ] || grep -qE 'docker|lxc' /proc/1/cgroup 2>/dev/null; then
     return 0
 fi
 

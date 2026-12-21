@@ -57,10 +57,16 @@ export WATCHDOG_ENABLE
 
 # ─── Mutex: Prevent concurrent executions ────────────────────────
 # /run/lock is root-only (symlink-safe); /tmp is world-writable (audit A6).
+# Some hosts cannot write /run/lock at all (macOS): fall back to the temp dir
+# — the same second candidate the dashboard's _LOCK_FILE_CANDIDATES uses.
 # Exit code 75 (EX_TEMPFAIL) means "skipped: another restart already running"
 # so callers (dashboard stream) can distinguish it from a successful run.
 LOCK_BASE="${STACK_RESTART_LOCK_DIR:-/run/lock}"
 mkdir -p "$LOCK_BASE" 2>/dev/null || true
+if [ ! -w "$LOCK_BASE" ]; then
+    LOCK_BASE="${TMPDIR:-/tmp}"
+    mkdir -p "$LOCK_BASE" 2>/dev/null || true
+fi
 LOCKFILE="${LOCK_BASE}/stack-restart.lock"
 if command -v flock >/dev/null 2>&1; then
     if ! touch "$LOCKFILE" 2>/dev/null; then

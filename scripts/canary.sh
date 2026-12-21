@@ -195,7 +195,7 @@ cmd_test() {
     sleep 20   # bouncer stream refresh runs every updateIntervalSeconds (15s)
     CAPTCHA=$(docker exec "$PROBE" curl -s -m 10 "$TARGET/" 2>/dev/null)
     docker exec "$CS_CONTAINER" cscli decisions remove -i "$EXT_PROBE_IP" -t captcha >/dev/null 2>&1
-    if echo "$CAPTCHA" | grep -qi 'cf-turnstile\|Security Check'; then
+    if echo "$CAPTCHA" | grep -qiE 'cf-turnstile|Security Check'; then
         echo "✅ CAPTCHA E2E: Security Check page served for the captcha decision"
     else
         echo "🚨 CAPTCHA E2E: expected the Security Check page — got:"
