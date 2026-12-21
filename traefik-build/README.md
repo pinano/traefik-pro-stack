@@ -72,13 +72,17 @@ GitHub Actions and publishes to `ghcr.io/<owner>/traefik-compiled` when
 `traefik-build/**` changes on main or feat/compiled-traefik (or manually:
 *workflow_dispatch*). Actions are pinned by commit SHA.
 
-- **Built once** in CI; each host just downloads its architecture. The builder
-  stage runs on `BUILDPLATFORM` and cross-compiles (`CGO_ENABLED=0`): no QEMU
-  emulation in the heavy steps.
-- **Nothing ships untested**: a linux/amd64 image is built first, loaded
-  locally and run through the smoke test (`smoke-test/run.sh` now ASSERTS:
-  version line, routers enabled, 403 enforcement, native registration, no
-  yaegi activity). Only after it passes is the multi-arch image pushed.
+- **Built once** in CI; each host just downloads its architecture. Each
+  architecture builds on its **native runner** (x86 for amd64, `ubuntu-24.04-arm`
+  for arm64 — free for public repos): no QEMU emulation anywhere, both legs in
+  parallel, and the Go builder cross-compiles on top of that (`CGO_ENABLED=0`).
+- **Nothing ships untested**: each architecture job pushes its image **by
+  digest only** (untagged). The linux/amd64 leg is pulled back and run through
+  the smoke test (`smoke-test/run.sh` ASSERTS: version pin, routers enabled,
+  403 enforcement, native registration, no yaegi activity). The `merge` job —
+  which unites both manifests under the published tags (`version`, `latest`,
+  `sha-<commit>`) — only runs if the smoke test passed. A red smoke test
+  publishes nothing.
 - **Trust**: your CI, your audited source, your registry — not a third-party
   artifact.
 - **Tag hygiene**: a `concurrency` group prevents two runs racing on the same
