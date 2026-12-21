@@ -48,9 +48,8 @@ def login_required(f):
 
 @auth_bp.before_app_request
 def check_csrf():
-    if request.endpoint == 'auth.login':
-        return
-    
+    # NOTE: the login POST is NOT exempt anymore — it validates the token
+    # seeded by the login form (login CSRF). GET requests are never checked.
     if request.method == "POST":
         token = (
             request.headers.get('X-CSRFToken')
@@ -89,8 +88,10 @@ def login():
                 except Exception:
                     pass
         
-        user_ok = hmac.compare_digest(user, ADMIN_USER)
-        pass_ok = hmac.compare_digest(pw, ADMIN_PASS)
+        # compare_digest requires ASCII-only str: a non-ASCII login attempt
+        # would raise TypeError (500). Compare bytes instead.
+        user_ok = hmac.compare_digest(user.encode('utf-8'), ADMIN_USER.encode('utf-8'))
+        pass_ok = hmac.compare_digest(pw.encode('utf-8'), ADMIN_PASS.encode('utf-8'))
         if user_ok and pass_ok:
             session.clear()
             session['logged_in'] = True
@@ -108,7 +109,10 @@ def login():
             
             return redirect(url_for('views.dashboard'))
         
-        log.warning(f"SECURITY: Failed login attempt for user '{user}' from {request.remote_addr}")
+        # Mask the submitted value: users often type their password into the
+        # username field, and it must not persist in the container logs.
+        masked_user = f"{user[:3]}***" if user else '<empty>'
+        log.warning(f"SECURITY: Failed login attempt for user '{masked_user}' from {request.remote_addr}")
         return render_template('login.html', error='Invalid credentials', domain=DOMAIN, dashboard_subdomain=DASHBOARD_SUBDOMAIN, next=next_url)
     
     next_url = request.args.get('next') or request.headers.get('X-Replaced-Path') or request.referrer
