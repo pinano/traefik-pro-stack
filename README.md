@@ -151,10 +151,10 @@ nano .env
 - `TRAEFIK_ACME_EMAIL` — valid email for Let's Encrypt alerts.
 - `TRAEFIK_ACME_ENV_TYPE` — keep `staging` until everything works, then switch to `production`.
 
-Edit `domains.csv` to define your routing:
+Edit `config/domains.csv` to define your routing:
 
 ```bash
-nano domains.csv
+nano config/domains.csv
 ```
 
 ```csv
@@ -195,7 +195,7 @@ make health
 | ✅ Safe to edit | ❌ Never edit directly |
 | ---------------- | ---------------------- |
 | `.env` | `traefik-generated.yaml` |
-| `domains.csv` | `docker-compose-anubis-generated.yaml` |
+| `config/domains.csv` | `docker-compose-anubis-generated.yaml` |
 | `config/traefik/traefik.yaml.template` | `config/traefik/dynamic-config/*.yaml` |
 | `config/crowdsec/acquis-base.yaml` | `config/crowdsec/acquis.yaml` |
 | `config/crowdsec/profiles-base.yaml` | `config/crowdsec/profiles.yaml` |
@@ -247,7 +247,7 @@ Legacy names `anubis-backend` / `crowdsec-backend` were renamed to `anubis` /
 ### Configuration Generation
 
 ```
-domains.csv + .env
+config/domains.csv + running containers
       │
       ▼
 generate-config.py
@@ -259,7 +259,7 @@ config/traefik/dynamic-config/*.yaml
    Traefik
 ```
 
-If you need a custom middleware or router that isn't driven by `domains.csv`, add it as a **Docker label** on the container or as a new template in `generate-config.py`.
+If you need a custom middleware or router that isn't driven by `config/domains.csv`, add it as a **Docker label** on the container or as a new template in `generate-config.py`.
 
 ### Startup Sequence
 
@@ -279,7 +279,7 @@ Request → [Redirect Regex] → (301/302 if matched)
 
 The UA Blacklist is a separate high-priority router, not part of the middleware chain. To change this order, modify `generate-config.py`.
 
-**No unauthenticated `@docker` bypasses:** Service-only containers with `traefik.enable=true` (both internal admin tools and external app containers routed via `domains.csv`) have their Traefik auto-generated routers isolated to an unreachable loopback-only `disabled` entrypoint (`asDefault: true`) with an unmatchable `defaultRule`, and `websecure` enforces TLS by default. All public traffic is forced through the generated routers and middleware chain above.
+**No unauthenticated `@docker` bypasses:** Service-only containers with `traefik.enable=true` (both internal admin tools and external app containers routed via `config/domains.csv`) have their Traefik auto-generated routers isolated to an unreachable loopback-only `disabled` entrypoint (`asDefault: true`) with an unmatchable `defaultRule`, and `websecure` enforces TLS by default. All public traffic is forced through the generated routers and middleware chain above.
 
 ### Automatic Maintenance & Fallback Pages
 
@@ -370,21 +370,39 @@ make help                  # Full command list
 
 ### Upgrading images (mandatory workflow)
 
-Never bump an image tag and restart production directly — the CrowdSec bouncer
-runs interpreted by yaegi, and a bad traefik/plugin combination deadlocks the
-whole edge. Always validate on the disposable canary edge first:
+**The edge (Traefik + bouncer plugin) — never restart production blindly.** Two
+edge-image eras exist:
+
+- *Official image (yaegi)*: a bad Traefik ↔ plugin combination deadlocks the
+  whole edge. Bump the compose tag / plugin version, then:
+  `make canary && make canary-test` → `make canary-down` → `make restart traefik`
+  only after CANARY PASSED.
+- *Compiled edge (`traefik-build/`, no yaegi)*: version pins live in
+  `traefik-build/versions.conf` (policy: CVE-driven or every 2-3 months).
+  Bump → push → wait for the `build-traefik` workflow green (it smoke-gates both
+  architectures before publishing) → validate the CI artifact on the canary
+  (`CANARY_IMAGE=ghcr.io/<owner>/traefik-compiled:<tag> make canary`) → swap via
+  `TRAEFIK_IMAGE` in `.env` + `make start` + `make audit`.
+
+**Auxiliary images (everything but the edge):**
 
 ```bash
 make check-updates              # 1. discover newer image tags
 # 2. bump the tag in the compose file
-make canary && make canary-test # 3. prove the combination (router/AppSec/CAPTCHA E2E)
+make canary && make canary-test # 3. prove risky combos on the canary edge
 make canary-down                # 4. clean up
 make restart traefik            # 5. deploy to production only after canary passed
 ```
 
-See [docs/CANARY.md](docs/CANARY.md). Deploying the whole stack on a **new
-host**: [docs/REPLICATE-NEW-HOST.md](docs/REPLICATE-NEW-HOST.md). Upgrading an
-**existing pre-segmentation host**: [docs/UPGRADE-EXISTING-HOST.md](docs/UPGRADE-EXISTING-HOST.md).
+**Codebase releases are a separate cycle**: `make release` (VERSION + CHANGELOG
++ tag) → `git push origin main --tags` → other hosts adopt with `make update`
+(fetch + checkout the highest tag + interactive rebuild — never `git pull`).
+
+See [docs/CANARY.md](docs/CANARY.md) and
+[traefik-build/README.md](traefik-build/README.md). Deploying the whole stack on
+a **new host**: [docs/REPLICATE-NEW-HOST.md](docs/REPLICATE-NEW-HOST.md).
+Upgrading an **existing pre-segmentation host**:
+[docs/UPGRADE-EXISTING-HOST.md](docs/UPGRADE-EXISTING-HOST.md).
 
 ### Troubleshooting
 
@@ -547,7 +565,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `TRAEFIK_MAX_REQUEST_BODY_BYTES` | Traefik | `52428800` | Max request body buffer (bytes). |
 | `TRAEFIK_MAX_RESPONSE_BODY_BYTES` | Traefik | `52428800` | Max response body buffer (bytes). |
 | `TRAEFIK_MAX_CONNS_PER_HOST` | Traefik | `500` | Max connections to a single backend. |
-| `TRAEFIK_BLOCKED_PATHS` | Traefik | — | Comma-separated paths to block globally. |
+| `TRAEFIK_BLOCKED_PATHS` | Traefik | — | Comma-separated exact paths or regex patterns to block globally (matched via `PathRegexp`). |
 | `TRAEFIK_BAD_USER_AGENTS` | Traefik | — | Comma-separated UA regex patterns to drop. |
 | `TRAEFIK_TRUSTED_IPS` | Traefik | — | Trusted reverse proxy/CDN IPs/CIDRs. |
 | `TRAEFIK_ACCESS_LOG_BUFFER` | Traefik | `1000` | In-memory log buffer size. |
@@ -609,8 +627,7 @@ Never edit these manually in `.env`:
 .
 ├── .env.dist                          # Environment template
 ├── .env                               # Local config (git-ignored)
-├── domains.csv.dist                   # Domain inventory template
-├── domains.csv                        # Active domains (git-ignored)
+├── domains.csv.dist                   # Domain inventory sample template
 ├── Makefile                           # Command wrapper
 ├── VERSION                            # CalVer release tag
 │
@@ -623,6 +640,7 @@ Never edit these manually in `.env`:
 │   └── ...
 │
 ├── config/
+│   ├── domains.csv                    # Active domains (git-ignored)
 │   ├── traefik/                       # Static templates + generated configs
 │   ├── crowdsec/                      # Base templates + generated configs
 │   ├── anubis/                        # Bot policy + challenge assets
@@ -756,7 +774,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    dist["domains.csv"] --> generator["generate-config.py"]
+    dist["config/domains.csv"] --> generator["generate-config.py"]
     env[".env"] --> generator
     captchas["captcha_keys.csv"] --> generator
     generator -->|Compose| compose["docker-compose-anubis-generated.yaml"]

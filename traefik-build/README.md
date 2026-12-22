@@ -1,9 +1,15 @@
 # Traefik compiled with the CrowdSec bouncer plugin embedded (experiment)
 
+> **Status (2026-12-21): this is no longer an experiment in practice — both
+> production hosts run this image** (`TRAEFIK_IMAGE=ghcr.io/pinano/traefik-compiled:v3.8.3`).
+> The official image (yaegi) remains the supported fallback and rollback path,
+> which is why the upgrade workflow keeps two eras (see AGENTS.md).
+
 ## Why
 
-Today the CrowdSec bouncer runs inside Traefik via **yaegi** (an embedded Go
-interpreter). That runtime class has a pathology proven in this stack:
+On hosts using the official image, the CrowdSec bouncer runs inside Traefik via
+**yaegi** (an embedded Go interpreter). That runtime class has a
+pathology proven in this stack:
 **concurrent plugin instantiation can hang the whole proxy** (7 middlewares
 load, the 8th deadlocks — alderaan 2026-12-21; incident 2026-12-20 confirmed
 with goroutine dumps). That is where two defensive patches came from: the

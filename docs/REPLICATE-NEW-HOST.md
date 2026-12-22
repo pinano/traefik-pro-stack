@@ -64,8 +64,10 @@ network. `docker compose up -d` per project, then run the traefik stack's
 ## 5. Golden rules (memorize these three)
 
 1. **Never** create per-domain crowdsec middlewares — exactly ONE shared
-   `crowdsec-check` instance. Concurrent plugin instantiation deadlocks
-   yaegi (traefik serves an empty config, 404s everywhere).
+   `crowdsec-check` instance per captcha key set. Concurrent instantiation
+   deadlocks the yaegi runtime (official image: empty config, 404s
+   everywhere); the compiled edge is safe but per-domain instances would
+   still be pointless config duplication.
 2. **After recreating** the `crowdsec` or `redis` containers, regenerate the
    config (`make start`) so the pinned IPs refresh, then restart traefik.
 3. **After recreating** the traefik container, run `ensure-networks.sh` to
