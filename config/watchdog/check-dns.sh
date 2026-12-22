@@ -5,7 +5,7 @@
 # Includes double-check mechanism to reduce false positives
 
 # Configuration
-DOMAINS_FILE="/domains.csv"
+DOMAINS_FILE="/stack-config/domains.csv"
 WATCHDOG_DNS_CHECK_INTERVAL=${WATCHDOG_DNS_CHECK_INTERVAL:-21600}
 DNS_RECHECK_DELAY=${DNS_RECHECK_DELAY:-10}  # Seconds to wait before double-checking failed domains
 TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}"
