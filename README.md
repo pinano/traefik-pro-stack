@@ -45,7 +45,7 @@
 | [`docs/UPGRADE-EXISTING-HOST.md`](docs/UPGRADE-EXISTING-HOST.md) | Zero-downtime upgrade of a pre-segmentation host. |
 | [`docs/CANARY.md`](docs/CANARY.md) | Validating traefik/bouncer plugin upgrades on a disposable edge. |
 | [`docs/SECURITY-AUDIT-CHECKLIST.md`](docs/SECURITY-AUDIT-CHECKLIST.md) | Quarterly security/performance audit methodology. |
-| [`scripts/LXC_DEBIAN_SETUP.md`](scripts/LXC_DEBIAN_SETUP.md) | Host OS preparation (Debian/Proxmox LXC). |
+| [`docs/LXC_DEBIAN_SETUP.md`](docs/LXC_DEBIAN_SETUP.md) | Host OS preparation (Debian/Proxmox LXC). |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history (CalVer). |
 
 ---
