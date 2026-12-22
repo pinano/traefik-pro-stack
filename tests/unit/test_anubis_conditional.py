@@ -18,7 +18,7 @@ def test_anubis_disabled_when_no_domains_configured(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'anubis').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, service, anubis_subdomain\napp.example.com, , web-app, \n")
 
     env = os.environ.copy()
@@ -80,7 +80,7 @@ def test_anubis_enabled_when_domain_configured(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'anubis').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, service, anubis_subdomain\napp.example.com, , web-app, auth\n")
 
     env = os.environ.copy()

@@ -161,10 +161,10 @@ def write_csv(data):
         try:
             os.replace(tmp_path, DOMAINS_CSV_PATH)
         except OSError:
-            # domains.csv is a single-file bind mount inside the dashboard
-            # container: os.replace() always fails (EBUSY on a mountpoint),
-            # so this is the production write path, not an edge case. An
-            # in-place copy truncates first — keep a same-dir backup and
+            # Legacy/edge fallback only: since domains.csv moved under config/
+            # (a directory mount), os.replace() works and this path is not
+            # taken in production. Kept for exotic single-file-mount setups:
+            # an in-place copy truncates first, so keep a same-dir backup and
             # fsync so a mid-write crash can be recovered from the backup.
             import shutil
             try:

@@ -17,7 +17,7 @@ def test_generate_config_basic(tmp_path):
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
     # Write a mock domains.csv
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text(
         "domain, redirection, docker_service, anubis_subdomain, rate, burst, concurrency\n"
         "example.com, , web-app, , 100, 200, 50\n"
@@ -80,7 +80,7 @@ def test_generate_config_waf_disabled(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -105,7 +105,7 @@ def test_generate_config_bad_user_agents(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -133,7 +133,7 @@ def test_generate_config_blocked_paths(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -164,7 +164,7 @@ def test_generate_config_redirection_middleware_order(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service, anubis_subdomain\nredir.example.com, target.example.com, redirect, auth\n")
 
     env = os.environ.copy()
@@ -198,7 +198,7 @@ def test_generate_config_deprecated_pseudo_services(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text(
         "domain, redirection, docker_service, anubis_subdomain\n"
         "a.example.com, target.example.com, noop, \n"
@@ -228,7 +228,7 @@ def test_generate_config_trusted_proxies(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -256,7 +256,7 @@ def test_generate_config_no_optional_routers(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nclean.example.com, , web-app\n")
 
     env = os.environ.copy()
@@ -285,7 +285,7 @@ def test_generate_config_custom_limits(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
     
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service, anubis_subdomain, rate, burst, concurrency\ncustom.example.com, , web-app, , 15, 30, 5\n")
 
     env = os.environ.copy()
@@ -322,7 +322,7 @@ def test_generate_config_crowdsec_disabled(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
     env = os.environ.copy()
@@ -363,7 +363,7 @@ def test_generate_config_bouncer_disabled_keeps_webui(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
     env = os.environ.copy()
@@ -402,7 +402,7 @@ def test_generate_config_assets_crowdsec_enforcement(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -436,7 +436,7 @@ def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\nexample.com, , web-app\n")
 
     env = os.environ.copy()
@@ -465,7 +465,7 @@ def test_generate_config_assets_crowdsec_with_captcha(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    (tmp_path / 'domains.csv').write_text(
+    (tmp_path / 'config' / 'domains.csv').write_text(
         "domain, redirection, docker_service\n"
         "sub.example.com, , web-app\n"
         "other.org, , web-app\n"
@@ -538,7 +538,7 @@ def test_generate_config_media_stream_router(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text(
         "domain, redirection, docker_service, anubis_subdomain, rate, burst, concurrency\n"
         "podcast.example.com, , podcast-app, , 30, 60, 10\n"
@@ -603,7 +603,7 @@ def test_generate_config_fallback_and_error_pages(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text(
         "domain, redirection, docker_service, anubis_subdomain, rate, burst, concurrency\n"
         "app.example.com, , web-app, auth, 20, 40, 10\n"
@@ -679,7 +679,7 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
         sub_dir = tmp_path / f"cs_{crowdsec_enable}_{bool(captcha_line)}"
         (sub_dir / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
         (sub_dir / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
-        (sub_dir / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+        (sub_dir / 'config' / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
         if captcha_line:
             (sub_dir / 'config' / 'crowdsec' / 'captcha_keys.csv').write_text(
                 "# root_domain, provider, site_key, secret_key\n" + captcha_line
@@ -735,7 +735,7 @@ def test_generate_config_whitelist_csv_ipv6_and_forwarded_headers_isolation(tmp_
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
-    (tmp_path / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+    (tmp_path / 'config' / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
     (tmp_path / 'config' / 'crowdsec' / 'whitelist.csv').write_text(
         "# ip_or_cidr, comment\n"
         "203.0.113.10, Office\n"
@@ -790,7 +790,7 @@ def test_generate_config_empty_cert_resolver_falls_back_to_le(tmp_path):
         sub_dir = tmp_path / env_type
         (sub_dir / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
         (sub_dir / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
-        (sub_dir / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
+        (sub_dir / 'config' / 'domains.csv').write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
         env = os.environ.copy()
         env['CROWDSEC_LAPI_KEY'] = 'test-key'
@@ -818,7 +818,7 @@ def test_generate_config_aborts_when_bouncer_ips_unresolvable(tmp_path):
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
-    (tmp_path / 'domains.csv').write_text(
+    (tmp_path / 'config' / 'domains.csv').write_text(
         "domain, redirection, docker_service\napp.example.com, , web-app\n"
     )
 

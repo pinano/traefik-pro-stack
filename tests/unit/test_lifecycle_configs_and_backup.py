@@ -77,7 +77,7 @@ def test_backup_and_restore_roundtrip_and_permissions(tmp_path):
     (tmp_path / "config" / "traefik" / "dynamic-config").mkdir(parents=True)
 
     (tmp_path / ".env").write_text("DOMAIN=example.com\nSECRET=123\n", encoding="utf-8")
-    (tmp_path / "domains.csv").write_text("app.example.com,,web,,,,\n", encoding="utf-8")
+    (tmp_path / "config" / "domains.csv").write_text("app.example.com,,web,,,,\n", encoding="utf-8")
     (tmp_path / "config" / "crowdsec" / "whitelist.csv").write_text("203.0.113.10,Office\n", encoding="utf-8")
     (tmp_path / "config" / "crowdsec" / "captcha_keys.csv").write_text("example.com,turnstile,k,s\n", encoding="utf-8")
     (tmp_path / "config" / "traefik" / "acme.json").write_text("{}\n", encoding="utf-8")
@@ -107,7 +107,7 @@ def test_backup_and_restore_roundtrip_and_permissions(tmp_path):
     with tarfile.open(archive, "r:gz") as tf:
         names = [m.name.removeprefix("./") for m in tf.getmembers()]
     assert ".env" in names
-    assert "domains.csv" in names
+    assert "config/domains.csv" in names
     assert "config/crowdsec/whitelist.csv" in names
     assert "config/crowdsec/captcha_keys.csv" in names
     assert "config/traefik/acme.json" in names

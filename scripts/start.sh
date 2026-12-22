@@ -72,6 +72,22 @@ echo "────────────────────────�
 echo "🚀 DEPLOYMENT STARTING..."
 echo "────────────────────────────────────────────────────────────────────────"
 
+# ─── domains.csv relocation (one-time migration) ───────────────────────────
+# domains.csv lives in config/ now: the dashboard container writes it through
+# the config/ directory mount, where atomic os.replace() works (the old
+# repo-root file was a single-file bind mount — every save was a truncating
+# in-place rewrite). Move the legacy file on the first boot after upgrading;
+# a harmless no-op afterwards.
+if [ -f "domains.csv" ]; then
+    if [ ! -f "config/domains.csv" ]; then
+        mv domains.csv config/domains.csv
+        echo "   📦 Migrated domains.csv → config/domains.csv (atomic dashboard saves)"
+    else
+        echo "   ⚠️ domains.csv exists both at the repo root and in config/. Using config/domains.csv."
+        echo "      If the root file has newer content, merge it into config/domains.csv and delete it."
+    fi
+fi
+
 # =============================================================================
 # TERMINAL RESTORATION
 # =============================================================================

@@ -66,7 +66,7 @@ from collections import defaultdict
 # CONSTANTS & FILE PATHS
 # =============================================================================
 
-INPUT_FILE = 'domains.csv'
+INPUT_FILE = 'config/domains.csv'
 BASE_FILENAME = 'docker-compose-anubis-base.yaml'
 OUTPUT_COMPOSE = 'docker-compose-anubis-generated.yaml'
 OUTPUT_TRAEFIK = 'config/traefik/dynamic-config/routers-generated.yaml'

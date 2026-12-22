@@ -112,14 +112,16 @@ services:
       - TRAEFIK_GLOBAL_CONCURRENCY=${TRAEFIK_GLOBAL_CONCURRENCY}
     working_dir: ${DASHBOARD_APP_PATH_HOST}/config/dashboard
     volumes:
+      # NOTE: domains.csv is intentionally NOT mounted as a single file — it
+      # lives in config/ (mounted as a directory below) so dashboard saves
+      # can use atomic os.replace(). A single-file bind mount always fails
+      # replace with EBUSY and forces a truncating in-place rewrite.
       # Shared stack mutex: start.sh / restart-internal.sh flock the host's
       # /run/lock/stack-restart.lock (exit 75 when busy). Mounting the same
       # dir here makes dashboard soft-restarts take the SAME lock instead of
-      # a same-named file inside the container's own mount namespace, so a
-      # soft-restart can never race a host `make start`.
+      # a same-named file inside the container's own mount namespace.
       - /run/lock:/run/lock
       - ./VERSION:${DASHBOARD_APP_PATH_HOST}/VERSION:ro
-      - ./domains.csv:${DASHBOARD_APP_PATH_HOST}/domains.csv
       - ./.env:${DASHBOARD_APP_PATH_HOST}/.env:ro
       - ./.env.dist:${DASHBOARD_APP_PATH_HOST}/.env.dist:ro
       - ./scripts:${DASHBOARD_APP_PATH_HOST}/scripts:ro
