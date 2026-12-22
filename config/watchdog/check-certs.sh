@@ -131,7 +131,7 @@ match_wildcard() {
 
 # Load expected domains (from domains.csv and environment)
 EXPECTED_DOMAINS=""
-if [ -f "/domains.csv" ]; then
+if [ -f "/stack-config/domains.csv" ]; then
     while IFS=, read -r domain redir svc anubis_sub rest || [ -n "$domain" ]; do
         # Strip spaces and quotes
         domain=$(echo "$domain" | tr -d ' "')
@@ -148,7 +148,7 @@ if [ -f "/domains.csv" ]; then
             root_dom=$(get_root_domain "$domain")
             EXPECTED_DOMAINS="$EXPECTED_DOMAINS ${anubis_sub}.${root_dom}"
         fi
-    done < "/domains.csv"
+    done < "/stack-config/domains.csv"
 fi
 
 # Add system domains

@@ -25,7 +25,11 @@ services:
       - ./config/watchdog/check-crowdsec.sh:/check-crowdsec.sh:ro
       - ./config/watchdog/check-system.sh:/check-system.sh:ro
       - ./config/watchdog/check-traefik.sh:/check-traefik.sh:ro
-      - ./domains.csv:/domains.csv:ro
+      # Directory mount (NOT the single file): the dashboard saves domains.csv
+      # with atomic os.replace(), which changes the inode — a single-file bind
+      # mount would pin the OLD inode and the watchdog would read stale data
+      # until recreated. Read-only: the watchdog never writes it.
+      - ./config:/stack-config:ro
       # Docker socket for CrowdSec container inspection
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:

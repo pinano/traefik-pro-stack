@@ -240,7 +240,7 @@ echo "📋 Checking host system resources..."
 
 # 3a. Disk Space Check
 DISK_PCT=$(df -h / | tail -n 1 | awk '{print $5}' | tr -d '% ')
-PROJECT_DISK_PCT=$(df -h /domains.csv | tail -n 1 | awk '{print $5}' | tr -d '% ')
+PROJECT_DISK_PCT=$(df -h /stack-config | tail -n 1 | awk '{print $5}' | tr -d '% ')
 
 if [ -n "$DISK_PCT" ] && [ "$DISK_PCT" -gt "$DISK_WARNING_THRESHOLD" ]; then
     printf '%b\n' "${RED}❌ Disk space is running low on root (/): ${DISK_PCT}%${NC}"
