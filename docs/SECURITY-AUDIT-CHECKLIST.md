@@ -20,6 +20,7 @@ Covers: secret file permissions, default credentials, unconfigured tokens, ACME 
 | `.env` | 600 |
 | `config/traefik/acme.json` | 600 |
 | `config/crowdsec/captcha_keys.csv` | 600 |
+| `config/domains.csv` | 644 owned by the operator uid (no secrets; 600 root after a dashboard save = perms-normalization regression, fix `fc5c6f8`) |
 | `config/valkey/valkey-generated.conf` | ≤ 600 (contains `REDIS_PASSWORD`) |
 | `config/crowdsec/config.yaml.local` | ≤ 600 (contains `CROWDSEC_DB_PASSWORD`) |
 | `config/traefik/dynamic-config/routers-generated.yaml` | 644 (contains LAPI key + Redis password — acceptable only on a single-admin host) |
