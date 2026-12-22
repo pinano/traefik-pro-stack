@@ -15,6 +15,11 @@ mkdir -p "$BACKUP_DIR"
 EXCLUDES=(
     "--exclude=config/traefik/dynamic-config/*"
     "--exclude=config/traefik/acme.json.*"
+    # Runtime state, not config: the Backrest restic cache is regenerable
+    # data, and the CrowdSec web UI SQLite db is written live — copying its
+    # -wal/-shm sidecars mid-write can yield corrupt copies.
+    "--exclude=config/backrest"
+    "--exclude=config/crowdsec-web-ui"
 )
 
 # Optional files that might not exist but should be backed up if they do
