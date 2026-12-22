@@ -1110,11 +1110,14 @@ def generate_configs():
             lapi_ip = resolve_docker_ip(f'{project}-crowdsec-1', 'crowdsec')
         if not (redis_ip and lapi_ip):
             print("    ❌ Could not resolve live crowdsec/redis container IPs after retries.")
-            print("       The bouncer cannot run on hostnames: the yaegi-interpreted clients")
+            print("       The bouncer cannot run on hostnames: the interpreted clients can")
             print("       deadlock on DNS, and a hostname-pinned config silently fail-opens")
             print("       (bans and captcha not enforced). Start the containers and re-run:")
-            print("         docker compose up -d crowdsec redis && make start")
-            print("       Or pin them manually:  CROWDSEC_PINNED_IP=<container-ip> make start")
+            print("         . scripts/compose-files.sh && \\")
+            print("         docker compose -p \"${PROJECT_NAME:-stack}\" $COMPOSE_FILES up -d crowdsec redis && make start")
+            print("       (make start normally does this automatically via ensure-security-tier.sh;")
+            print("       you are seeing this because generate-config.py was run standalone, or the")
+            print("       containers could not be created).")
             sys.exit(1)
         redis_host = f"{redis_ip}:6379"
         lapi_host = f"{lapi_ip}:8080"

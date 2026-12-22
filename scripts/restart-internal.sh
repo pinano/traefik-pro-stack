@@ -138,6 +138,11 @@ else
     PYTHON_CMD="python3"
 fi
 
+# Security-tier self-heal: the generator below pins live crowdsec/redis IPs
+# and aborts when the containers are missing (e.g. after a docker compose
+# down). Create/start them first when needed; no-op when they are running.
+source ./scripts/ensure-security-tier.sh
+
 $PYTHON_CMD scripts/generate-config.py | sed 's/^/   /'
 
 # ─── Step 1b: Regenerate CrowdSec profiles.yaml ─────────────────
