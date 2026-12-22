@@ -111,9 +111,9 @@ If `.env` does not exist, `make start` will automatically prompt for the environ
 # 1. Initialize the environment (creates .venv, installs dependencies, generates .env)
 make init
 
-# 2. Edit .env and domains.csv with your values
+# 2. Edit .env and config/domains.csv with your values
 nano .env
-nano domains.csv
+nano config/domains.csv
 
 # 3. Start the stack
 make start
@@ -124,7 +124,7 @@ make start
 | ✅ Edit This | ❌ Do Not Touch |
 |-----------|----------------|
 | `.env` | `traefik-generated.yaml` |
-| `domains.csv` | `docker-compose-anubis-generated.yaml` |
+| `config/domains.csv` | `docker-compose-anubis-generated.yaml` |
 | `config/crowdsec/whitelist.csv` | `config/crowdsec/s02-enrich/ip-whitelist.yaml` |
 | `config/traefik/traefik.yaml.template` | `config/traefik/dynamic-config/*.yaml` |
 | `config/crowdsec/acquis-base.yaml` | `config/crowdsec/acquis.yaml` |
@@ -651,6 +651,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Shared stack mutex across the host↔container boundary (`/run/lock` mounted into the dashboard: soft-restarts take the same lock as `make start`; exit 75 surfaced as HTTP 409) | ✅ Done | `docker-compose-dashboard.yaml`, `config/dashboard/blueprints/api.py` |
 | Generator fail-loud hardening: FQDN/Anubis-label validation + sanitized-name collision detection in `domains.csv`, RE2-unsupported regex rejection, `BLOCKED_PATHS` interpolated raw (re.escape neutralized them), skipped rows exit 1, UTF-8 + had_errors on writes, guarded int parsing, captcha-key skip warnings, pinned-IP validation, quoted Redis password | ✅ Done | `scripts/generate-config.py` |
 | Dashboard write-path hardening: certs prune re-reads acme.json inside the lock (TOCTOU with Traefik renewals), captcha save under the stack mutex, service-name validation matches the generator, ASCII-digit rate columns, `domains.csv.bak` + fsync on the bind-mount fallback, docker socket timeouts, login CSRF + byte-safe credential comparison + masked login logs | ✅ Done | `config/dashboard/` |
+| `domains.csv` relocated to `config/`: the dashboard container has `config/` mounted as a directory, so saves use atomic `os.replace()` (the repo-root single-file bind mount forced truncate-and-rewrite). One-time `root → config/` migration on first boot (`start.sh` + `restart-internal.sh`); root-level legacy files keep working | ✅ Done | `scripts/start.sh`, `scripts/restart-internal.sh`, `scripts/generate-config.py`, `config/dashboard/config.py`, `docker-compose-dashboard.yaml` |
 
 ---
 

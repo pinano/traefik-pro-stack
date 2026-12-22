@@ -26,7 +26,7 @@ make start        # or: scripts/initialize-env.sh + start.sh
   - `DOMAIN`, `TZ`, `PROJECT_NAME` (container prefix; anything you like —
     scripts derive container names from it automatically).
   - Leave `CROWDSEC_BOUNCER_ENABLE=false` for the first boot (the default).
-- Edit `domains.csv` with the host's domains.
+- Edit `config/domains.csv` with the host's domains.
 
 ## 2. First boot (bouncer off)
 
