@@ -627,7 +627,6 @@ Never edit these manually in `.env`:
 .
 ├── .env.dist                          # Environment template
 ├── .env                               # Local config (git-ignored)
-├── domains.csv.dist                   # Domain inventory sample template
 ├── Makefile                           # Command wrapper
 ├── VERSION                            # CalVer release tag
 │
@@ -640,6 +639,7 @@ Never edit these manually in `.env`:
 │   └── ...
 │
 ├── config/
+│   ├── domains.csv.dist               # Domain inventory sample template
 │   ├── domains.csv                    # Active domains (git-ignored)
 │   ├── traefik/                       # Static templates + generated configs
 │   ├── crowdsec/                      # Base templates + generated configs
