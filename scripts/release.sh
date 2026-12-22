@@ -67,6 +67,11 @@ if [ -f CHANGELOG.md ]; then
     cat CHANGELOG.md >> "$TMP_CHANGELOG"
 fi
 mv "$TMP_CHANGELOG" CHANGELOG.md
+# mktemp creates the file with 600 perms and mv preserves them; keep the
+# changelog world-readable like every other tracked doc (git only stores
+# the executable bit, so fresh clones were unaffected, but local checkouts
+# ended up with an odd-looking 600 doc).
+chmod 644 CHANGELOG.md
 
 # 3. Commit and Tag
 git add VERSION CHANGELOG.md
