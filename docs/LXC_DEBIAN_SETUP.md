@@ -596,10 +596,10 @@ The strategy splits responsibility between two independent layers running at dif
 
 ### A. Recommended Project Structure
 
-Projects should be located under the path defined in `BACKREST_PROJECTS_DIR` in the stack's `.env` file. This path is mounted to `/userdata/projects` inside the Backrest container and can vary across LXCs.
+Projects should be located under the path defined in `PROJECTS_DIR` in the stack's `.env` file. This path is mounted to `/userdata/projects` inside the Backrest container and can vary across LXCs.
 
 ```text
-<BACKREST_PROJECTS_DIR>/
+<PROJECTS_DIR>/
 ├── traefik-pro-stack/           # This repository (Traefik, CrowdSec, etc.)
 ├── project-001-wordpress/
 │   ├── docker-compose.yml
