@@ -78,3 +78,6 @@ __pycache__
 
 # Coverage artifacts
 .coverage
+
+# Test runner caches (unit tests at repo root + dashboard)
+.pytest_cache/
