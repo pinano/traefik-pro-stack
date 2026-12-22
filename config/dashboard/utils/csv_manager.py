@@ -181,6 +181,17 @@ def write_csv(data):
                 os.unlink(tmp_path)
             except OSError:
                 pass
+        finally:
+            # mkstemp creates the temp file 0600 root-owned: normalize to
+            # 0644 owned by the config/ directory's owner (the operator uid
+            # the boot scripts enforce), so host-side runs of
+            # generate-config.py can still read and auto-append to the file.
+            try:
+                os.chmod(DOMAINS_CSV_PATH, 0o644)
+                dir_stat = os.stat(dest_dir)
+                os.chown(DOMAINS_CSV_PATH, dir_stat.st_uid, dir_stat.st_gid)
+            except OSError:
+                pass
     except Exception:
         try:
             os.unlink(tmp_path)
