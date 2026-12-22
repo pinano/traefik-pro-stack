@@ -224,6 +224,7 @@ def _setup_restart_workspace(
         "crowdsec-whitelist.py",
         "compose-files.sh",
         "ensure-networks.sh",
+        "ensure-security-tier.sh",
         "restart-internal.sh",
     ):
         src = REPO_ROOT / "scripts" / name

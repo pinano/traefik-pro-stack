@@ -88,6 +88,12 @@ if [ -f "domains.csv" ]; then
     fi
 fi
 
+# ─── Security-tier self-heal (pinned-IP chicken-and-egg) ────────────────────
+# If crowdsec/redis containers were removed out-of-band (docker compose down,
+# prune), config generation would abort before the phase that recreates them.
+# Create them up front when missing; silent no-op with the stack running.
+source ./scripts/ensure-security-tier.sh
+
 # =============================================================================
 # TERMINAL RESTORATION
 # =============================================================================
