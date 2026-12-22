@@ -46,7 +46,7 @@ def test_generate_config_grafana_disabled(tmp_path):
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
 
-    domains_csv = tmp_path / 'domains.csv'
+    domains_csv = tmp_path / 'config' / 'domains.csv'
     domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
     env = os.environ.copy()

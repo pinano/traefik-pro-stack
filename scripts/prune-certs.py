@@ -81,7 +81,7 @@ def extract_domains_from_cert(cert_b64):
 from collections import defaultdict
 
 ACME_FILE = 'config/traefik/acme.json'
-DOMAINS_FILE = 'domains.csv'
+DOMAINS_FILE = 'config/domains.csv'
 
 def get_root_domain(domain):
     extracted = tldextract.extract(domain)

@@ -224,7 +224,7 @@ check-updates: ## Upgrade flow step 1: scan registries for newer image tags (det
 
 ##@help backup
 ## Creates a secure, timestamped backup of your operational state.
-## - Backs up .env, domains.csv, and all small config/ files (including WAF rules and certificates).
+## - Backs up .env, config/domains.csv, and all small config/ files (including WAF rules and certificates).
 ## - Skips giant data volumes (logs, metrics) to keep the backup lightweight and fast.
 ## - Output is saved to the backups/ directory.
 
@@ -638,20 +638,20 @@ certs-watch: ## Monitor ACME logs (Works at default INFO level)
 		grep --line-buffered -vE 'Adding certificate|Looking for|No ACME.*required|RequestHost|global-compress'
 
 ##@help certs-info
-## Analyzes the acme.json file against domains.csv.
+## Analyzes the acme.json file against config/domains.csv.
 ## - Prints a clean summary of which domains have valid certificates and which are missing.
 .PHONY: certs-info
-certs-info: ## Analyze acme.json certificates against domains.csv (Summary)
+certs-info: ## Analyze acme.json certificates against config/domains.csv (Summary)
 	@$(PYTHON) scripts/inspect-certs.py $(ARGS)
 
 ##@help certs-inspect
 ## Analyzes the acme.json file and prints detailed information for every certificate (Creation date, Expiration, SANs).
 .PHONY: certs-inspect
-certs-inspect: ## Analyze acme.json certificates against domains.csv (Detailed)
+certs-inspect: ## Analyze acme.json certificates against config/domains.csv (Detailed)
 	@$(PYTHON) scripts/inspect-certs.py --verbose $(ARGS)
 
 ##@help certs-prune
-## Analyzes acme.json for old, expired, or orphaned certificates that are no longer in domains.csv.
+## Analyzes acme.json for old, expired, or orphaned certificates that are no longer in config/domains.csv.
 ## - DRY RUN mode: only prints what would be deleted.
 .PHONY: certs-prune
 certs-prune: ## Remove old/unused certificates from acme.json (Dry-run)

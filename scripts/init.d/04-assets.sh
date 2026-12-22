@@ -385,11 +385,15 @@ if [ -d "domains.csv" ]; then
     echo "⚠️ Cleaning up directory collision: domains.csv"
     rm -rf domains.csv
 fi
+if [ -d "config/domains.csv" ]; then
+    echo "⚠️ Cleaning up directory collision: config/domains.csv"
+    rm -rf config/domains.csv
+fi
 
 # Ensure domains.csv exists with correct header
-if [ ! -f "domains.csv" ]; then
+if [ ! -f "config/domains.csv" ]; then
     echo "   📄 Creating default domains.csv..."
-    echo "# domain, redirection, service, anubis_subdomain, rate, burst, concurrency" > domains.csv
+    echo "# domain, redirection, service, anubis_subdomain, rate, burst, concurrency" > config/domains.csv
 fi
 
 # Determine Python interpreter
@@ -428,7 +432,7 @@ if [[ "$DASHBOARD_INTERNAL" == "true" ]]; then
     find ./config/traefik -type d -exec chmod 755 {} \;
     find ./config/traefik -type f -name "*.yaml" -exec chmod 644 {} \;
     find ./config/traefik -type f -name "*.json" -exec chmod 600 {} \; # acme.json needs 600
-    chmod 644 ./domains.csv
+    chmod 644 ./config/domains.csv
     chmod 644 ./config/crowdsec/*.yaml 2>/dev/null || true
     if [ -f "./config/crowdsec/captcha_keys.csv" ]; then
         chmod 600 ./config/crowdsec/captcha_keys.csv  # 600: owner rw only
@@ -449,7 +453,7 @@ if [[ "$DASHBOARD_INTERNAL" == "true" ]]; then
     
     if [ -n "$TARGET_UID" ] && [ -n "$TARGET_GID" ]; then
          chown -R "$TARGET_UID:$TARGET_GID" ./config/traefik/dynamic-config
-         chown "$TARGET_UID:$TARGET_GID" ./domains.csv
+         chown "$TARGET_UID:$TARGET_GID" ./config/domains.csv
          if [ -f "./config/crowdsec/captcha_keys.csv" ]; then
              chown "$TARGET_UID:$TARGET_GID" ./config/crowdsec/captcha_keys.csv
          fi

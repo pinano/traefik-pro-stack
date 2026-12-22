@@ -5,7 +5,10 @@ log = logging.getLogger(__name__)
 
 # Mirror the host path inside the container
 BASE_DIR = os.environ.get('DASHBOARD_APP_PATH_HOST', os.path.abspath(os.path.join(os.path.dirname(__file__), '../../')))
-DOMAINS_CSV_PATH = os.path.join(BASE_DIR, 'domains.csv')
+# Lives under config/ so the dashboard container (which has config/ mounted
+# as a directory) can write it with atomic os.replace() — a repo-root
+# single-file bind mount cannot be replaced atomically (EBUSY).
+DOMAINS_CSV_PATH = os.path.join(BASE_DIR, 'config', 'domains.csv')
 CAPTCHA_CSV_PATH = os.path.join(BASE_DIR, 'config/crowdsec/captcha_keys.csv')
 WHITELIST_CSV_PATH = os.path.join(BASE_DIR, 'config/crowdsec/whitelist.csv')
 START_SCRIPT = os.path.join(BASE_DIR, 'scripts/start.sh')

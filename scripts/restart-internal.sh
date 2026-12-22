@@ -97,6 +97,19 @@ echo ""
 echo "─── [1/3] 🎨 Regenerating configuration ────────────────────────────────"
 
 # Safety checks (same as start.sh)
+# ─── domains.csv relocation (one-time migration) ─────────────────
+# Lives in config/ now so the dashboard can save it atomically (see
+# start.sh). Move the legacy repo-root file on the first run after
+# upgrading; a harmless no-op afterwards.
+if [ -f "domains.csv" ]; then
+    if [ ! -f "config/domains.csv" ]; then
+        mv domains.csv config/domains.csv
+        echo "   📦 Migrated domains.csv → config/domains.csv (atomic dashboard saves)"
+    else
+        echo "   ⚠️ domains.csv exists both at the repo root and in config/. Using config/domains.csv."
+    fi
+fi
+
 if [ -d "docker-compose-anubis-generated.yaml" ]; then
     echo "   ⚠️ Cleaning up directory collision: docker-compose-anubis-generated.yaml"
     rm -rf docker-compose-anubis-generated.yaml
@@ -111,9 +124,9 @@ mkdir -p ./config/traefik/dynamic-config
 mkdir -p ./config/anubis
 
 # Ensure domains.csv exists
-if [ ! -f "domains.csv" ]; then
+if [ ! -f "config/domains.csv" ]; then
     echo "   📄 Creating default domains.csv..."
-    echo "# domain, redirection, service, anubis_subdomain, rate, burst, concurrency" > domains.csv
+    echo "# domain, redirection, service, anubis_subdomain, rate, burst, concurrency" > config/domains.csv
 fi
 
 # Determine Python interpreter
@@ -225,7 +238,7 @@ echo "─── [2/3] 🔧 Fixing permissions ───────────�
 find ./config/traefik -type d -exec chmod 755 {} \; 2>/dev/null || true
 find ./config/traefik -type f -name "*.yaml" -exec chmod 644 {} \; 2>/dev/null || true
 find ./config/traefik -type f -name "*.json" -exec chmod 600 {} \; 2>/dev/null || true
-chmod 644 ./domains.csv 2>/dev/null || true
+chmod 644 ./config/domains.csv 2>/dev/null || true
 chmod 644 ./config/crowdsec/*.yaml 2>/dev/null || true
 
 # Ensure docker-compose-anubis-generated.yaml is readable
@@ -258,7 +271,7 @@ TARGET_GID=$(stat -c '%g' ./config/traefik 2>/dev/null) || TARGET_GID=$(stat -f 
 
 if [ -n "$TARGET_UID" ] && [ -n "$TARGET_GID" ]; then
     chown -R "$TARGET_UID:$TARGET_GID" ./config/traefik/dynamic-config 2>/dev/null || true
-    chown "$TARGET_UID:$TARGET_GID" ./domains.csv 2>/dev/null || true
+    chown "$TARGET_UID:$TARGET_GID" ./config/domains.csv 2>/dev/null || true
     if [ -f "docker-compose-anubis-generated.yaml" ]; then
         chown "$TARGET_UID:$TARGET_GID" docker-compose-anubis-generated.yaml 2>/dev/null || true
     fi
