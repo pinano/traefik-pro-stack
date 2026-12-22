@@ -81,3 +81,6 @@ __pycache__
 
 # Test runner caches (unit tests at repo root + dashboard)
 .pytest_cache/
+
+# Editor swap files (vim: .env.swp etc. — may transiently hold secrets)
+*.swp
