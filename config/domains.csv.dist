@@ -23,12 +23,14 @@ domain-3.com,           ,                  domain-3-com,      ,                 
 www.domain-3.com,       ,                  domain-3-com,      ,                    ,     , 
 
 # --- Pure Redirections (No backend container needed) ---
-# NOTE: Set docker_service to 'noop', 'redirect', or 'ping' when a domain only redirects
-# and does not have an active Docker backend container. Traefik will attach the internal
+# NOTE: Set docker_service to 'redirect' when a domain only redirects and has no
+# active Docker backend container. Traefik will attach the internal
 # ping@internal service, avoiding false watchdog warnings.
+# ('noop', 'none' and 'ping' are deprecated aliases kept for backward
+# compatibility; the Dashboard rejects them.)
 
 # =============================
 # domain-4.com (Redirect only)
 # =============================
-domain-4.com,           domain-3.com,      noop,              ,                    ,     ,
-www.domain-4.com,       domain-3.com,      noop,              ,                    ,     ,
+domain-4.com,           domain-3.com,      redirect,          ,                    ,     ,
+www.domain-4.com,       domain-3.com,      redirect,          ,                    ,     ,
