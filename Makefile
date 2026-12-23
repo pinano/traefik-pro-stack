@@ -289,6 +289,10 @@ canary-down: ## Upgrade flow: remove the canary edge
 init: ## Initialize environment (.env)
 	@./scripts/initialize-env.sh
 
+.PHONY: init-auto
+init-auto: ## Initialize environment non-interactively (DEFAULTS=file FORCE=1)
+	@./scripts/initialize-env.sh --non-interactive $(if $(DEFAULTS),--defaults-file "$(DEFAULTS)") $(if $(FORCE),--force)
+
 ##@help validate
 ## Validates your current .env file against .env.dist.
 ## - Checks if any required keys are missing.
