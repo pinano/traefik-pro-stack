@@ -51,10 +51,15 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             background-color: var(--bg);
             color: var(--text);
-            min-height: 100vh;
+            /* Dynamic viewport (100dvh) tracks the mobile URL bar; 100vh is
+               kept as the fallback for old browsers. The card centers via
+               margin:auto, which — unlike align-items:center — never clips
+               overflowing content: when the viewport is shorter than the
+               card the layout degrades to top-aligned and fully scrollable,
+               instead of jumping around as the viewport changes. */
             display: flex;
-            align-items: center;
-            justify-content: center;
+            min-height: 100vh;
+            min-height: 100dvh;
             padding: 1.5rem;
             line-height: 1.5;
             -webkit-font-smoothing: antialiased;
@@ -69,6 +74,7 @@
             max-width: 440px;
             width: 100%;
             padding: 2.25rem 2rem;
+            margin: auto;
         }
 
         .status {
