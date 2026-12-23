@@ -225,6 +225,9 @@ FALLBACK_EOF
                 docker exec "$CS_ID" kill -HUP 1 > /dev/null 2>&1 && \
                     echo "   ✔ CrowdSec reloaded (SIGHUP) to apply new profiles." || \
                     echo "   ⚠️  Could not send SIGHUP to CrowdSec. Run 'make restart crowdsec' to apply CAPTCHA profile changes."
+                # SIGHUP can kill the AppSec listener permanently (upstream #4545)
+                # while the LAPI healthcheck stays green — probe and self-heal.
+                bash scripts/appsec-self-heal.sh "$CS_ID" || true
             fi
         fi
     fi

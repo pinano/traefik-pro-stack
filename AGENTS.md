@@ -242,6 +242,13 @@ Databases default to loopback-only publications (host-side dumps keep working) a
 2. **Scenario**: `crowdsecurity/mysql-bf` (installed automatically at boot by 06-boot.sh when missing — the collection lives in the persistent data volume).
 3. **Ban**: `firewall-bouncer` drops the attacker IP at the host level; docker NAT preserves real source IPs.
 
+#### SIGHUP Reload Can Kill the AppSec Listener (upstream #4545)
+
+Both boot paths that reload CrowdSec configuration via `kill -HUP 1` (`06-boot.sh` after regenerating `config.yaml.local`, `restart-internal.sh` after a `profiles.yaml` captcha change) are exposed to [crowdsecurity/crowdsec#4545](https://github.com/crowdsecurity/crowdsec/issues/4545) (open, v1.8.3 affected): on reload, the new AppSec TCP bind races the old server's port release (proxy keep-alives), fails once, and the runner exits silently — no retry, no crash. The LAPI keeps serving and the container healthcheck (`cscli lapi status`) stays green, so **WAF inspection silently stops** while bans keep working (stream mode + redis cache; the bouncer plugin fails open with `crowdsecAppsecUnreachableBlock: false`). Symptom: `wget http://localhost:7422/` inside the container returns `connection refused` instead of `401 Unauthorized` (incident on alderaan 2026-12-23; recovered with `make restart s=crowdsec`).
+
+The behavior is racy: a single HUP usually re-binds within 3–9s (reproduced on oracle), overlapping HUPs widen the failure window, and the death may be permanent. `scripts/appsec-self-heal.sh <container>` runs after every HUP: it polls the listener for ~20s (covers the racy recovery without an unnecessary restart) and, when the listener is dead, restores it with a targeted `docker restart` plus a second poll; it escalates loudly if still down. Do not remove the probe when touching the reload paths, and prefer `docker restart` over SIGHUP when a reload is not required.
+
+
 Two load-order gotchas learned the hard way:
 
 - A parser file mounted at **two stages** (s01-parse and s02-enrich) is deduplicated by `name` and the s01 instance gets shadowed — hence the dedicated `s01-parse/` dir mounted only at `/etc/crowdsec/parsers/s01-parse/custom`.
