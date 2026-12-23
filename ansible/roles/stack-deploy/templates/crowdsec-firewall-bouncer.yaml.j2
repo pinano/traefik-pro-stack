@@ -1,0 +1,11 @@
+# Ansible-managed. Matches the runbook in README.md ("Firewall Bouncer"):
+# the host-level bouncer talks to the CrowdSec LAPI exposed on loopback.
+mode: nftables
+pid_dir: /var/run/
+update_frequency: 10s
+daemonize: true
+log_mode: file
+log_dir: /var/log/
+log_level: info
+api_url: http://127.0.0.1:8090
+api_key: {{ stack_fw_api_key }}

@@ -1,0 +1,7 @@
+---
+# Role-internal knobs.
+
+# `make start` can transiently fail with exit code 75 when another
+# start/restart holds the stack mutex (/run/lock/stack-restart.lock).
+stack_start_retries: 5
+stack_start_delay: 30

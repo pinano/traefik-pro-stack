@@ -1,0 +1,10 @@
+---
+# Rename to vault.yml (gitignored) and encrypt:
+#   ansible-vault create group_vars/all/vault.yml
+#
+# Every key referenced from group_vars/all.yml and host_vars must exist here.
+
+vault_ghcr_token: "CHANGE_ME_github_package_read_token"
+vault_watchdog_telegram_bot_token: "CHANGE_ME_telegram_bot_token"
+vault_watchdog_telegram_chat_id: "CHANGE_ME_telegram_chat_id"
+vault_dashboard_admin_password: "CHANGE_ME_strong_password"

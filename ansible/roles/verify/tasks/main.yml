@@ -1,0 +1,78 @@
+---
+# Post-deployment verification. Every check mirrors what the operator would
+# run by hand after `make start` (see the README post-deployment checklist).
+
+- name: List exited or dead stack containers
+  ansible.builtin.command:
+    cmd: docker ps -a --filter "name={{ stack_project_name }}-" --filter "status=exited" --filter "status=dead" -q
+  register: verify_exited
+  changed_when: false
+
+- name: List unhealthy stack containers
+  ansible.builtin.command:
+    cmd: docker ps --filter "name={{ stack_project_name }}-" --filter "health=unhealthy" -q
+  register: verify_unhealthy
+  changed_when: false
+
+- name: Count running stack containers
+  ansible.builtin.command:
+    cmd: docker ps --filter "name={{ stack_project_name }}-" -q
+  register: verify_running
+  changed_when: false
+
+- name: Discover the CrowdSec container name
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    docker ps --filter "label=com.docker.compose.service=crowdsec" --format "{{ '{{' }}.Names{{ '}}' }}" | head -n1
+  args:
+    executable: /bin/bash
+  register: verify_crowdsec_ps
+  changed_when: false
+
+- name: List registered bouncers
+  ansible.builtin.command:
+    cmd: docker exec {{ verify_crowdsec_ps.stdout | trim }} cscli bouncers list -o raw
+  register: verify_bouncers
+  changed_when: false
+
+- name: Probe the AppSec endpoint (401 without a key means alive)
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    docker exec {{ verify_crowdsec_ps.stdout | trim }} sh -c
+    'wget -qO- http://localhost:7422/ 2>&1 | grep -q "401 Unauthorized"'
+  args:
+    executable: /bin/bash
+  register: verify_appsec
+  changed_when: false
+  failed_when: false
+
+- name: Check the dashboard container state
+  ansible.builtin.command:
+    cmd: docker inspect -f "{{ '{{' }}.State.Status{{ '}}' }}" {{ stack_project_name }}-dashboard-1
+  register: verify_dashboard
+  changed_when: false
+  failed_when: false
+
+- name: Assert the deployment is healthy
+  ansible.builtin.assert:
+    that:
+      - verify_exited.stdout_lines | length == 0
+      - verify_unhealthy.stdout_lines | length == 0
+      - verify_running.stdout_lines | length > 0
+      - "'traefik-bouncer' in verify_bouncers.stdout"
+      - "'{{ stack_bouncer_name }}' in verify_bouncers.stdout"
+      - verify_appsec.rc == 0
+      - verify_dashboard.stdout | trim == 'running'
+    success_msg: >
+      ✅ Stack verified: all containers running and healthy,
+      traefik-bouncer + {{ stack_bouncer_name }} registered in the LAPI,
+      AppSec answering on 7422, dashboard up.
+    fail_msg: |
+      ❌ Stack verification failed:
+        exited containers: {{ verify_exited.stdout_lines | length }}
+        unhealthy containers: {{ verify_unhealthy.stdout_lines | length }}
+        running containers: {{ verify_running.stdout_lines | length }}
+        bouncers: {{ verify_bouncers.stdout | trim }}
+        AppSec probe rc: {{ verify_appsec.rc }} (0 = 401 as expected)
+        dashboard: {{ verify_dashboard.stdout | trim | default('not found') }}
+      Check `docker ps -a` and `docker logs <container>` on the host.
