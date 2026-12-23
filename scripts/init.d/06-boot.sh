@@ -235,6 +235,9 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     
     # Settings are loaded natively via mounted /etc/crowdsec/config.yaml.local override
     docker exec "$CROWDSEC_ID" kill -HUP 1 > /dev/null 2>&1 || true
+    # SIGHUP can kill the AppSec listener permanently (upstream #4545) while
+    # the LAPI healthcheck stays green — probe it and self-heal if needed.
+    bash scripts/appsec-self-heal.sh "$CROWDSEC_ID" || true
 
     docker exec "$CROWDSEC_ID" cscli machines delete "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" > /dev/null 2>&1 || true
     docker exec -e CROWDSEC_WEB_UI_PASSWORD="${CROWDSEC_WEB_UI_PASSWORD}" "$CROWDSEC_ID" sh -c 'cscli machines add "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" --password "$CROWDSEC_WEB_UI_PASSWORD" -f /dev/null' > /dev/null 2>&1 || true
