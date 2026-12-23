@@ -23,7 +23,7 @@
                 {% endif %}
                 <div class="form-group">
                     <label for="username">Username</label>
-                    <input type="text" id="username" name="username" required autofocus>
+                    <input type="text" id="username" name="username" required>
                 </div>
                 <div class="form-group">
                     <label for="password">Password</label>
@@ -37,4 +37,13 @@
             </form>
         </div>
     </div>
+
+    <script>
+        // Desktop-only autofocus: on touch devices an instant keyboard shrinks
+        // the viewport and makes the page jump right at load. Users there tap
+        // the field themselves, which scrolls in a controlled way.
+        if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+            document.getElementById('username').focus();
+        }
+    </script>
 {% endblock %}
