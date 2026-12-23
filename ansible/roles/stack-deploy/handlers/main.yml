@@ -1,0 +1,6 @@
+---
+- name: Restart the stack
+  ansible.builtin.command:
+    cmd: make start
+    chdir: "{{ stack_repo_path }}"
+  changed_when: true

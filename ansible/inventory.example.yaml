@@ -1,0 +1,20 @@
+---
+# Example inventory. Copy to `inventory.yaml` (gitignored) and fill in.
+#
+# Deployment is serial (one host at a time) by design: the stack holds a
+# restart mutex and the blast radius must stay small. List hosts in the
+# order you want them updated — least critical first is the house rule
+# (e.g. bespin -> oracle -> alderaan).
+all:
+  children:
+    edge:
+      hosts:
+        bespin:
+          ansible_host: 10.0.0.102
+          ansible_user: sistemas
+        oracle:
+          ansible_host: 10.0.0.101
+          ansible_user: pinano
+        # alderaan:
+        #   ansible_host: 10.0.0.101
+        #   ansible_user: sistemas

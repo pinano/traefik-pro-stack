@@ -1,0 +1,239 @@
+---
+# Thin orchestration: Ansible prepares the checkout and the managed config
+# files; every boot runs through the stack's own battle-tested make targets
+# (init-auto, validate, start). All tasks are idempotent — re-running the
+# playbook on an up-to-date host makes no changes.
+
+# ---------------------------------------------------------------------------
+# Checkout the pinned release
+# ---------------------------------------------------------------------------
+- name: Check whether the stack is already checked out
+  ansible.builtin.stat:
+    path: "{{ stack_repo_path }}/.git"
+  register: stackdeploy_repo
+
+- name: Detect PostgreSQL major bump between deployed and target release
+  ansible.builtin.shell: |
+    set -o pipefail
+    PG_RE='^\s*image:\s*postgres:'
+    CUR=$(grep -E "$PG_RE" docker-compose-security.yaml 2>/dev/null \
+      | head -n1 | awk '{print $2}' | tr -d '"')
+    NEW=$(git show {{ stack_release_tag }}:docker-compose-security.yaml \
+      | grep -E "$PG_RE" | head -n1 | awk '{print $2}' | tr -d '"')
+    echo "${CUR#postgres:} ${NEW#postgres:}"
+  args:
+    chdir: "{{ stack_repo_path }}"
+    executable: /bin/bash
+  register: stackdeploy_pg
+  changed_when: false
+  failed_when: false
+  when: stackdeploy_repo.stat.exists
+
+- name: Refuse to roll out a PostgreSQL major bump through Ansible
+  ansible.builtin.fail:
+    msg: >-
+      Release {{ stack_release_tag }} bumps the PostgreSQL major version
+      ({{ stackdeploy_pg.stdout.split(' ')[0] }} -> {{ stackdeploy_pg.stdout.split(' ')[1] }}).
+      Apply it manually with `make update` on this host: it exports and
+      migrates the CrowdSec database, which Ansible must not do blindly.
+  when:
+    - stackdeploy_pg.stdout is defined
+    - stackdeploy_pg.stdout.split(' ') | length == 2
+    - stackdeploy_pg.stdout.split(' ')[0] != stackdeploy_pg.stdout.split(' ')[1]
+
+- name: Clone or update the stack checkout at {{ stack_release_tag }}
+  ansible.builtin.git:
+    repo: "{{ stack_repo_url }}"
+    dest: "{{ stack_repo_path }}"
+    version: "{{ stack_release_tag }}"
+    force: true
+    update: true
+    accept_hostkey: true
+
+# ---------------------------------------------------------------------------
+# GHCR login (compiled edge images are published to GitHub Packages)
+# ---------------------------------------------------------------------------
+- name: Log in to GHCR
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    printf '%s' '{{ vault_ghcr_token }}' |
+    docker login ghcr.io -u {{ stack_ghcr_user | default('pinano') }} --password-stdin
+  args:
+    executable: /bin/bash
+  no_log: true
+  changed_when: false
+  when: stack_use_compiled_edge | bool
+
+# ---------------------------------------------------------------------------
+# First boot: initialize .env non-interactively
+# ---------------------------------------------------------------------------
+- name: Check for existing .env
+  ansible.builtin.stat:
+    path: "{{ stack_repo_path }}/.env"
+  register: stackdeploy_env
+
+- name: Render first-boot defaults file
+  ansible.builtin.template:
+    src: env-defaults.j2
+    dest: /tmp/stack-env-defaults
+    owner: root
+    group: root
+    mode: "0600"
+  when: not stackdeploy_env.stat.exists
+
+- name: Initialize .env (make init-auto)
+  ansible.builtin.command:
+    cmd: make init-auto DEFAULTS=/tmp/stack-env-defaults FORCE=1
+    chdir: "{{ stack_repo_path }}"
+  when: not stackdeploy_env.stat.exists
+  changed_when: true
+
+- name: Remove the first-boot defaults file
+  ansible.builtin.file:
+    path: /tmp/stack-env-defaults
+    state: absent
+
+# ---------------------------------------------------------------------------
+# Managed configuration
+# ---------------------------------------------------------------------------
+- name: Install domains.csv
+  ansible.builtin.template:
+    src: domains.csv.j2
+    dest: "{{ stack_repo_path }}/config/domains.csv"
+    owner: root
+    group: root
+    mode: "0644"
+  when: (stack_domains | default([])) | length > 0
+
+# Multi-key captcha is BY DESIGN: the keys file is host-provisioned and
+# never regenerated. Copy it from the reference host when enabling.
+- name: Copy captcha_keys.csv
+  ansible.builtin.copy:
+    src: "{{ stack_captcha_keys_src }}"
+    dest: "{{ stack_repo_path }}/config/crowdsec/captcha_keys.csv"
+    owner: root
+    group: root
+    mode: "0644"
+  when: stack_copy_captcha_keys | bool
+
+# ---------------------------------------------------------------------------
+# Validate and start
+# ---------------------------------------------------------------------------
+- name: Validate .env (make validate)
+  ansible.builtin.command:
+    cmd: make validate
+    chdir: "{{ stack_repo_path }}"
+  changed_when: false
+
+- name: Start the stack (make start, retries over the restart mutex)
+  ansible.builtin.command:
+    cmd: make start
+    chdir: "{{ stack_repo_path }}"
+  register: stackdeploy_start
+  until: stackdeploy_start.rc == 0 or stackdeploy_start.rc not in [75]
+  retries: "{{ stack_start_retries }}"
+  delay: "{{ stack_start_delay }}"
+  changed_when: stackdeploy_start.rc == 0
+
+# ---------------------------------------------------------------------------
+# Firewall bouncer enrollment (host-level, nftables)
+# ---------------------------------------------------------------------------
+- name: Discover the CrowdSec container name
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    docker ps --filter "label=com.docker.compose.service=crowdsec" --format "{{ '{{' }}.Names{{ '}}' }}" | head -n1
+  args:
+    executable: /bin/bash
+  register: stackdeploy_crowdsec_ps
+  changed_when: false
+
+- name: Record the CrowdSec container name
+  ansible.builtin.set_fact:
+    stackdeploy_crowdsec_container: "{{ stackdeploy_crowdsec_ps.stdout | trim }}"
+
+- name: Check firewall-bouncer registration in the LAPI
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    docker exec {{ stackdeploy_crowdsec_container }} cscli bouncers list -o raw |
+    cut -d',' -f1 | grep -qx {{ stack_bouncer_name }}
+  args:
+    executable: /bin/bash
+  register: stackdeploy_fw_registered
+  changed_when: false
+  failed_when: false
+
+- name: Check for existing firewall-bouncer configuration
+  ansible.builtin.stat:
+    path: "{{ stack_bouncer_config_path }}"
+  register: stackdeploy_fw_config
+
+# Case 1 — fresh enrollment: create a registration, write the config file.
+- name: Fresh firewall-bouncer enrollment
+  when: not stackdeploy_fw_config.stat.exists
+  block:
+    - name: Remove any stale LAPI entry for the bouncer
+      ansible.builtin.command:
+        cmd: docker exec {{ stackdeploy_crowdsec_container }} cscli bouncers delete {{ stack_bouncer_name }}
+      changed_when: false
+      failed_when: false
+
+    - name: Create a firewall-bouncer registration with a new key
+      ansible.builtin.command:
+        cmd: docker exec {{ stackdeploy_crowdsec_container }} cscli bouncers add {{ stack_bouncer_name }} -o raw
+      register: stackdeploy_fw_new_key
+      changed_when: true
+
+    - name: Install the firewall-bouncer configuration
+      ansible.builtin.template:
+        src: crowdsec-firewall-bouncer.yaml.j2
+        dest: "{{ stack_bouncer_config_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      vars:
+        stack_fw_api_key: "{{ stackdeploy_fw_new_key.stdout | trim }}"
+
+# Case 2 — self-heal: config exists but the LAPI lost the registration
+# (e.g. LAPI database recreated). Re-register with the existing key,
+# exactly like the boot-time reconciliation in 06-boot.sh.
+- name: Read the existing firewall-bouncer API key
+  ansible.builtin.command: >-
+    awk '$1 == "api_key:" {print $2; exit}' {{ stack_bouncer_config_path }}
+  register: stackdeploy_fw_existing_key
+  changed_when: false
+  when:
+    - stackdeploy_fw_config.stat.exists
+    - stackdeploy_fw_registered.rc != 0
+
+- name: Re-register firewall-bouncer from the existing key
+  ansible.builtin.shell: >-
+    set -o pipefail &&
+    printf '%s' '{{ stackdeploy_fw_existing_key.stdout | trim | regex_replace('^"', '') | regex_replace('"$', '') }}' |
+    docker exec -i {{ stackdeploy_crowdsec_container }} sh -c 'read -r KEY && cscli bouncers add {{ stack_bouncer_name }} --key "$KEY"'
+  args:
+    executable: /bin/bash
+  changed_when: true
+  when:
+    - stackdeploy_fw_config.stat.exists
+    - stackdeploy_fw_registered.rc != 0
+    - stackdeploy_fw_existing_key.stdout | trim | length > 0
+
+- name: Enable and start the firewall-bouncer service
+  ansible.builtin.systemd:
+    name: crowdsec-firewall-bouncer
+    enabled: true
+    state: started
+
+# ---------------------------------------------------------------------------
+# In-Traefik bouncer switch + restart when it changed
+# ---------------------------------------------------------------------------
+- name: Enable the in-Traefik bouncer in .env
+  ansible.builtin.lineinfile:
+    path: "{{ stack_repo_path }}/.env"
+    regexp: '^CROWDSEC_BOUNCER_ENABLE='
+    line: CROWDSEC_BOUNCER_ENABLE=true
+  notify: Restart the stack
+
+  # Allow flush so the restart runs at the end of the role
+- name: Flush handlers (stack restart if .env changed)
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,13 @@
+---
+# Copy to host_vars/bespin.yaml (or whatever name you gave the host in the
+# inventory). Only values that differ from group_vars/all.yml are needed.
+
+# Fresh host: official image, no GHCR token needed.
+stack_use_compiled_edge: false
+
+# domains.csv rows for this host. service_name must match the per-site
+# compose project name; redirection/limits empty means defaults.
+stack_domains:
+  - domain: mydomain.example.com
+    service_name: my-site-app
+    anubis_subdomain: auth

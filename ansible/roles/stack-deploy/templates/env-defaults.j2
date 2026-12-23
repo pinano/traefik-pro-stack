@@ -1,0 +1,10 @@
+# Ansible-managed first-boot defaults for initialize-env.sh --defaults-file.
+# KEY=VALUE format; stack-generated secrets (REDIS_PASSWORD, CROWDSEC_LAPI_KEY,
+# ...) are intentionally absent — the stack generates those itself.
+TZ={{ stack_timezone }}
+{% for key, value in stack_env_vars | dictsort %}
+{{ key }}={{ value }}
+{% endfor %}
+{% if stack_use_compiled_edge | bool %}
+TRAEFIK_IMAGE={{ traefik_image }}
+{% endif %}

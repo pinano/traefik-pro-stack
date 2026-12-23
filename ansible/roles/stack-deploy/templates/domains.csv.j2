@@ -1,0 +1,4 @@
+# domain, redirection, service_name, anubis_subdomain, rate, burst, concurrency
+{% for d in stack_domains %}
+{{ d.domain }},{{ d.redirection | default('') }},{{ d.service_name }},{{ d.anubis_subdomain | default('') }},{{ d.rate | default('') }},{{ d.burst | default('') }},{{ d.concurrency | default('') }}
+{% endfor %}

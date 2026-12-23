@@ -1,0 +1,16 @@
+---
+# Role-internal knobs.
+
+# daemon.json / systemd drop-in changes restart the Docker daemon when
+# applied. On a production host that restarts every container, so it is
+# opt-in: set this to true only for a maintenance window.
+stack_allow_docker_restart: false
+
+# Install the CrowdSec APT repository + nftables bouncer package. Set to
+# false on hosts that already manage the package another way.
+stack_install_firewall_bouncer: true
+
+# The CrowdSec package repository does not publish every Debian suite; on
+# newer releases (e.g. trixie) pin the previous suite (bookworm) — packages
+# are compatible. This is the "trixie -> bookworm trick".
+stack_crowdsec_apt_suite: bookworm

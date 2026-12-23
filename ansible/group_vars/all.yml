@@ -1,0 +1,46 @@
+---
+# Shared variables for every host. Per-host overrides live in host_vars/.
+# Secrets live in group_vars/all/vault.yml (gitignored, Ansible Vault):
+#
+#   ansible-vault create group_vars/all/vault.yml
+#
+# with the keys shown in vault.yml.example.
+
+# --- Repository / release pinning ------------------------------------------
+stack_repo_url: git@github.com:pinano/traefik-pro-stack.git
+stack_repo_path: /opt/docker/traefik-pro-stack
+stack_release_tag: v2026.12.22.1
+
+# --- Edge image -------------------------------------------------------------
+# Compiled edge built by traefik-build/ and published to GHCR. Hosts using
+# the official image set stack_use_compiled_edge: false in host_vars.
+stack_use_compiled_edge: true
+traefik_image: ghcr.io/pinano/traefik-compiled:v3.8.3
+
+# Docker compose project name — container names follow <PROJECT_NAME>-<svc>-1.
+stack_project_name: stack
+
+# --- Stack operator variables (first boot .env defaults) --------------------
+# These feed `make init-auto DEFAULTS=...` when the host has no .env yet.
+# Stack-generated secrets (REDIS_PASSWORD, CROWDSEC_LAPI_KEY, ...) are NEVER
+# managed here: the stack generates and rotates them itself.
+stack_timezone: Europe/Madrid
+stack_env_vars:
+  PROJECT_NAME: stack
+  TRAEFIK_ACME_EMAIL: email@mydomain.com
+  TRAEFIK_ACME_ENV_TYPE: production
+  WATCHDOG_ENABLE: "true"
+  WATCHDOG_TELEGRAM_BOT_TOKEN: "{{ vault_watchdog_telegram_bot_token }}"
+  WATCHDOG_TELEGRAM_RECIPIENT_ID: "{{ vault_watchdog_telegram_chat_id }}"
+  DASHBOARD_ADMIN_PASSWORD: "{{ vault_dashboard_admin_password }}"
+  GRAFANA_ENABLED: "true"
+
+# --- Firewall bouncer --------------------------------------------------------
+stack_bouncer_name: firewall-bouncer
+stack_bouncer_config_path: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+
+# --- Auxiliary files ---------------------------------------------------------
+# captcha_keys.csv is gitignored and host-provisioned (multi-key captcha is
+# BY DESIGN — never regenerate or unify it). Copy from the reference host.
+stack_copy_captcha_keys: false
+stack_captcha_keys_src: files/captcha_keys.csv
