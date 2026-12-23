@@ -195,6 +195,38 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
         printf '%s\n' "$KEY_FINGERPRINT" > "$FINGERPRINT_FILE"
     fi
 
+    # ---------------------------------------------------------------------------
+    # Host firewall bouncer reconciliation.
+    # The host-level bouncer keeps its API key in /etc/crowdsec (root-owned).
+    # If the LAPI database is ever recreated, its registration is lost while
+    # the host keeps retrying with the stale key — "API error: access
+    # forbidden" every update_frequency seconds and NO nftables enforcement
+    # (seen on alderaan & bespin, 2026-12). The traefik-bouncer cannot suffer
+    # this (its key is re-registered above), so reconcile the host bouncer
+    # here: silent when registered, auto-heal when the key is readable,
+    # advisory otherwise.
+    # ---------------------------------------------------------------------------
+    if [ -f "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml" ]; then
+        if ! docker exec "$CROWDSEC_ID" cscli bouncers list -o raw 2>/dev/null | cut -d',' -f1 | grep -qx "firewall-bouncer"; then
+            FW_KEY=$(awk '$1 == "api_key:" {print $2; exit}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml 2>/dev/null | tr -d '"') || true
+            if [ -z "$FW_KEY" ]; then
+                FW_KEY=$(sudo -n awk '$1 == "api_key:" {print $2; exit}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml 2>/dev/null | tr -d '"') || true
+            fi
+            if [ -n "$FW_KEY" ]; then
+                if echo "$FW_KEY" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add firewall-bouncer --key "$KEY"' > /dev/null 2>&1; then
+                    echo "   ✅ Host firewall bouncer was missing from the LAPI — re-registered (nftables bans active again)."
+                else
+                    echo "   ⚠️  Host firewall bouncer is not registered in the LAPI and auto-registration failed."
+                fi
+            else
+                echo "   ⚠️  Host firewall bouncer is installed but NOT registered in the LAPI (it logs"
+                echo "      'API error: access forbidden' and does not enforce nftables bans). Re-register it:"
+                echo "        sudo awk '/^api_key:/ {print \$2}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml | tr -d '\"' | \\"
+                echo "          docker exec -i ${PROJECT_NAME:-stack}-crowdsec-1 sh -c 'read -r KEY && cscli bouncers add firewall-bouncer --key \"\$KEY\"'"
+            fi
+        fi
+    fi
+
     # =============================================================================
     # PHASE 5: Register Web UI Machine
     # =============================================================================
