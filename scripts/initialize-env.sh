@@ -25,6 +25,109 @@ trap cleanup EXIT INT TERM
 
 DIST_FILE=".env.dist"
 ENV_FILE=".env"
+NON_INTERACTIVE=0
+FORCE_OVERWRITE=0
+DEFAULTS_FILE=""
+
+usage() {
+    echo "Usage: $0 [--non-interactive] [--defaults-file <path>] [--force]"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --non-interactive)
+            NON_INTERACTIVE=1
+            shift
+            ;;
+        --defaults-file)
+            if [ -z "${2:-}" ]; then
+                echo "❌ Error: --defaults-file requires a file path." >&2
+                exit 1
+            fi
+            DEFAULTS_FILE="$2"
+            shift 2
+            ;;
+        --force)
+            FORCE_OVERWRITE=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "❌ Error: Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [ -n "$DEFAULTS_FILE" ] && [ ! -f "$DEFAULTS_FILE" ]; then
+    echo "❌ Error: defaults file not found: $DEFAULTS_FILE" >&2
+    exit 1
+fi
+
+# Bash 3.2-compatible (macOS + Linux): read key=value directly from DEFAULTS_FILE
+strip_outer_quotes() {
+    local v=$1
+    local sq="'"
+    case "$v" in
+        \"*\") v="${v#\"}"; v="${v%\"}" ;;
+        "$sq"*"$sq") v="${v#"$sq"}"; v="${v%"$sq"}" ;;
+    esac
+    printf '%s' "$v"
+}
+
+get_override() {
+    local var_name=$1
+    if [ -n "${!var_name+x}" ] && [ -n "${!var_name}" ]; then
+        printf '%s' "${!var_name}"
+        return 0
+    fi
+    if [ -n "$DEFAULTS_FILE" ]; then
+        local found=1
+        local val=""
+        local raw_line k v
+        while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+            raw_line="${raw_line%$'\r'}"
+            case "$raw_line" in
+                ""|"#"*|" "*"#"*) continue ;;
+                *"="*) ;;
+                *) continue ;;
+            esac
+            k="${raw_line%%=*}"
+            v="${raw_line#*=}"
+            k="$(printf '%s' "$k" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            if [ "$k" = "$var_name" ]; then
+                val="$(strip_outer_quotes "$v")"
+                found=0
+            fi
+        done < "$DEFAULTS_FILE"
+        if [ "$found" -eq 0 ]; then
+            printf '%s' "$val"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+mask_if_secret() {
+    local var_name=$1
+    local val=$2
+    case "$var_name" in
+        *PASSWORD*|*TOKEN*|*SECRET*|*KEY*)
+            if [ -n "$val" ]; then
+                printf '********'
+            else
+                printf ''
+            fi
+            ;;
+        *)
+            printf '%s' "$val"
+            ;;
+    esac
+}
 
 # ASCII Art / Header
 echo "========================================================"
@@ -71,14 +174,23 @@ if [ ! -f "$DIST_FILE" ]; then
 fi
 
 if [ -f "$ENV_FILE" ]; then
-    echo "⚠️  $ENV_FILE already exists."
-    read -p "   Overwrite it? (y/N): " confirm
-    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
-        echo "   Aborted."
+    if [ "$FORCE_OVERWRITE" -eq 1 ]; then
+        echo "⚠️  $ENV_FILE already exists (--force enabled)."
+        cp "$ENV_FILE" "${ENV_FILE}.save"
+        echo "   Backup created at ${ENV_FILE}.save"
+    elif [ "$NON_INTERACTIVE" -eq 1 ]; then
+        echo "ℹ️  $ENV_FILE already exists; skipping (--non-interactive without --force)."
         exit 0
+    else
+        echo "⚠️  $ENV_FILE already exists."
+        read -p "   Overwrite it? (y/N): " confirm
+        if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+            echo "   Aborted."
+            exit 0
+        fi
+        cp "$ENV_FILE" "${ENV_FILE}.save"
+        echo "   Backup created at ${ENV_FILE}.save"
     fi
-    cp "$ENV_FILE" "${ENV_FILE}.save"
-    echo "   Backup created at ${ENV_FILE}.save"
 fi
 
 echo "📋 Copying $DIST_FILE to $ENV_FILE..."
@@ -97,24 +209,36 @@ prompt_val() {
     local current_val
     current_val=$(grep "^${var_name}=" "$ENV_FILE" | cut -d'=' -f2-)
     
-    # Remove single and double quotes if present for display
+    # Priority: exported env var > --defaults-file > custom_default > .env.dist value
     local display_val
-    if [ -n "$custom_default" ]; then
+    local override_val
+    if override_val="$(get_override "$var_name")"; then
+        display_val="$override_val"
+    elif [ -n "$custom_default" ]; then
         display_val="$custom_default"
     else
         display_val=$(echo "$current_val" | tr -d "'\"")
     fi
 
+    local masked_display
+    masked_display="$(mask_if_secret "$var_name" "$display_val")"
+
+    if [ "$NON_INTERACTIVE" -eq 1 ]; then
+        replace_val "$var_name" "$display_val"
+        echo "   ✅ $var_name set to: $masked_display"
+        return 0
+    fi
+
     echo ""
     echo "👉 $desc"
-    read -p "   Enter value [${display_val}]: " input_val
+    read -p "   Enter value [${masked_display}]: " input_val
 
     if [ -n "$input_val" ]; then
         replace_val "$var_name" "$input_val"
-        echo "   ✅ Set to: $input_val"
+        echo "   ✅ Set to: $(mask_if_secret "$var_name" "$input_val")"
     else
         replace_val "$var_name" "$display_val"
-        echo "   ⏭️ Keeping default: $display_val"
+        echo "   ⏭️ Keeping default: $masked_display"
     fi
 }
 
@@ -147,8 +271,24 @@ echo "👉 Select Environment (local / staging / production)"
 echo "   • local: Development environment with self-signed local certs, minimal background services"
 echo "   • staging: Pre-production testing with Let's Encrypt Staging"
 echo "   • production: Live production with real Let's Encrypt certificates and active shields"
-read -p "   Enter environment [local]: " input_env
-input_env="${input_env:-local}"
+if [ "$NON_INTERACTIVE" -eq 1 ]; then
+    default_env="local"
+    if [ -n "$DEFAULTS_FILE" ]; then
+        default_env="production"
+    fi
+    if input_env="$(get_override "TRAEFIK_ACME_ENV_TYPE")"; then
+        :
+    else
+        input_env="$default_env"
+    fi
+else
+    env_prompt_default="local"
+    if override_env="$(get_override "TRAEFIK_ACME_ENV_TYPE")"; then
+        env_prompt_default="$override_env"
+    fi
+    read -p "   Enter environment [${env_prompt_default}]: " input_env
+    input_env="${input_env:-$env_prompt_default}"
+fi
 input_env=$(echo "$input_env" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
 
 if [[ "$input_env" != "staging" && "$input_env" != "production" ]]; then
@@ -237,25 +377,48 @@ else
 
     prompt_val "CROWDSEC_UPDATE_INTERVAL" "CrowdSec update interval (seconds)"
 
-    echo ""
-    read -p "👉 Disable CrowdSec Firewall completely? (y/N): " disable_cs
-    if [[ "$disable_cs" == "y" || "$disable_cs" == "Y" ]]; then
-        replace_val "CROWDSEC_ENABLE" "false"
-        echo "   ✅ CrowdSec DISABLED"
+    if [ "$NON_INTERACTIVE" -eq 1 ]; then
+        cs_enable="true"
+        if override_cs="$(get_override "CROWDSEC_ENABLE")"; then
+            cs_enable="$(echo "$override_cs" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
+        fi
+        if [ "$cs_enable" = "false" ]; then
+            replace_val "CROWDSEC_ENABLE" "false"
+            echo "   ✅ CrowdSec DISABLED"
+        else
+            replace_val "CROWDSEC_ENABLE" "true"
+            echo "   ✅ CrowdSec ENABLED"
+        fi
     else
-        replace_val "CROWDSEC_ENABLE" "true"
-        echo "   ✅ CrowdSec ENABLED"
+        echo ""
+        read -p "👉 Disable CrowdSec Firewall completely? (y/N): " disable_cs
+        if [[ "$disable_cs" == "y" || "$disable_cs" == "Y" ]]; then
+            replace_val "CROWDSEC_ENABLE" "false"
+            echo "   ✅ CrowdSec DISABLED"
+        else
+            replace_val "CROWDSEC_ENABLE" "true"
+            echo "   ✅ CrowdSec ENABLED"
+        fi
     fi
 
-    echo ""
-    echo "👉 CrowdSec Console Enrollment (optional)"
-    echo "   Get your key from https://app.crowdsec.net"
-    read -p "   Enter enrollment key (leave empty to skip): " cs_enroll_key
-    if [ -n "$cs_enroll_key" ]; then
-        replace_val "CROWDSEC_ENROLLMENT_KEY" "$cs_enroll_key"
-        echo "   ✅ Set CROWDSEC_ENROLLMENT_KEY"
+    if [ "$NON_INTERACTIVE" -eq 1 ]; then
+        if cs_enroll_key="$(get_override "CROWDSEC_ENROLLMENT_KEY")" && [ -n "$cs_enroll_key" ]; then
+            replace_val "CROWDSEC_ENROLLMENT_KEY" "$cs_enroll_key"
+            echo "   ✅ Set CROWDSEC_ENROLLMENT_KEY (********)"
+        else
+            echo "   ⏭️ Skipping console enrollment"
+        fi
     else
-        echo "   ⏭️ Skipping console enrollment"
+        echo ""
+        echo "👉 CrowdSec Console Enrollment (optional)"
+        echo "   Get your key from https://app.crowdsec.net"
+        read -p "   Enter enrollment key (leave empty to skip): " cs_enroll_key
+        if [ -n "$cs_enroll_key" ]; then
+            replace_val "CROWDSEC_ENROLLMENT_KEY" "$cs_enroll_key"
+            echo "   ✅ Set CROWDSEC_ENROLLMENT_KEY"
+        else
+            echo "   ⏭️ Skipping console enrollment"
+        fi
     fi
 
     echo ""
@@ -294,8 +457,26 @@ else
     prompt_val "WATCHDOG_DNS_CHECK_INTERVAL" "DNS check interval (seconds)"
 fi
 # --- AUTOMATED GENERATION ---
-
-
+# Apply any additional keys provided via --defaults-file that exist in .env.dist
+# (e.g. GRAFANA_ENABLED, PROMETHEUS_MEM_LIMIT, PHPMYADMIN_ENABLE, FILEBROWSER_ENABLE, WATCHDOG_ENABLE)
+if [ -n "$DEFAULTS_FILE" ]; then
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        raw_line="${raw_line%$'\r'}"
+        case "$raw_line" in
+            ""|"#"*|" "*"#"*) continue ;;
+            *"="*) ;;
+            *) continue ;;
+        esac
+        key="${raw_line%%=*}"
+        val="${raw_line#*=}"
+        key="$(printf '%s' "$key" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -z "$key" ] && continue
+        if grep -q "^${key}=" "$DIST_FILE"; then
+            replace_val "$key" "$(strip_outer_quotes "$val")"
+        fi
+    done < "$DEFAULTS_FILE"
+fi
+chmod 600 "$ENV_FILE"
 
 echo ""
 echo "========================================================"
