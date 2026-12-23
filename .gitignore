@@ -84,9 +84,3 @@ __pycache__
 
 # Editor swap files (vim: .env.swp etc. — may transiently hold secrets)
 *.swp
-
-# --- Ansible local state ---
-ansible/inventory.yaml
-ansible/group_vars/all/vault.yml
-ansible/files/captcha_keys.csv
-ansible/*.retry
