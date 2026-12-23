@@ -238,7 +238,7 @@ Sidecar sshd lines are labeled `type: sshd` so the hub's `sshd-logs` parser hand
 
 Databases default to loopback-only publications (host-side dumps keep working) and are acquired via acquis-base.yaml Block 3 (`.*-db`, `type: mysql`). When a database is published beyond loopback, this makes it protected end to end:
 
-1. **Parser**: the hub's `crowdsecurity/mysql-logs` only matches the MySQL 8 `[Note]` variant of `Access denied`; MariaDB emits `[Warning]`. The local parser `s01-parse/mariadb-logs.yaml` (`custom/mariadb-logs`) fills the gap and sets the same fields (`log_type=mysql_failed_auth`, `source_ip`, `user`).
+1. **Parser**: the hub's `crowdsecurity/mysql-logs` only matches the MySQL 8 `[Note]` variant of `Access denied`; MariaDB emits `[Warning]`. The local parser `s01-parse/mariadb-logs.yaml` (`custom/mariadb-logs`) fills the gap and sets the same fields (`log_type=mysql_failed_auth`, `source_ip`, `user`). Note that MariaDB's timestamp (`2026-12-22  1:30:06`, single-digit hour + double space) defeats `%{TIMESTAMP_ISO8601}` (requires a two-digit hour), so the parser captures the timestamp components and rebuilds a normalized `evt.StrTime` with plain `+` concatenation — `Cat()` does not exist in CrowdSec's expression engine and crashes it at parser load (incident 2026-12-23).
 2. **Scenario**: `crowdsecurity/mysql-bf` (installed automatically at boot by 06-boot.sh when missing — the collection lives in the persistent data volume).
 3. **Ban**: `firewall-bouncer` drops the attacker IP at the host level; docker NAT preserves real source IPs.
 

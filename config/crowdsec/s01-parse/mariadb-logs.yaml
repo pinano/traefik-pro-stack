@@ -19,9 +19,14 @@ description: "Parse MariaDB 'Access denied' lines ([Warning] level)"
 filter: "evt.Parsed.program == 'mysql'"
 pattern_syntax:
   MYSQL_ACCESS_DENIED: "Access denied for user '%{DATA:user}'@'%{IP:source_ip}' \\(using password: %{WORD:using_password}\\)"
+  # MariaDB prints single-digit hours and a double space ("2026-12-22  1:30:06"),
+  # which %{TIMESTAMP_ISO8601} refuses (it requires a two-digit hour), so every
+  # line stayed unparsed. Capture the components and rebuild a normalized
+  # "2006-01-02 15:04:05" string for evt.StrTime below.
+  MARIADB_TS: "%{YEAR:ts_year}-%{MONTHNUM:ts_month}-%{MONTHDAY:ts_day}\\s+%{HOUR:ts_hour}:%{MINUTE:ts_min}:%{SECOND:ts_sec}"
 nodes:
   - grok:
-      pattern: "%{TIMESTAMP_ISO8601:time} %{NUMBER} \\[Warning\\]\\s+%{MYSQL_ACCESS_DENIED}"
+      pattern: "%{MARIADB_TS} %{NUMBER} \\[(Warning|Note)\\]\\s+%{MYSQL_ACCESS_DENIED}"
       apply_on: message
 statics:
   - meta: log_type
@@ -29,6 +34,6 @@ statics:
   - meta: source_ip
     expression: "evt.Parsed.source_ip"
   - target: evt.StrTime
-    expression: evt.Parsed.time
+    expression: evt.Parsed.ts_year + "-" + evt.Parsed.ts_month + "-" + evt.Parsed.ts_day + " " + evt.Parsed.ts_hour + ":" + evt.Parsed.ts_min + ":" + evt.Parsed.ts_sec
   - meta: user
     expression: "evt.Parsed.user"
