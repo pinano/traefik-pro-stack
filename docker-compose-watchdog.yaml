@@ -13,7 +13,7 @@ services:
       - traefik
     # Run all check scripts in parallel with independent intervals
     # check-certs.sh: every 24h, check-dns.sh: every WATCHDOG_DNS_CHECK_INTERVAL
-    # check-crowdsec.sh: every WATCHDOG_CROWDSEC_CHECK_INTERVAL (default 1h)
+    # check-crowdsec.sh: every WATCHDOG_CROWDSEC_CHECK_INTERVAL (default 5m)
     # check-system.sh: every WATCHDOG_SYSTEM_CHECK_INTERVAL (default 5m)
     # check-traefik.sh: every WATCHDOG_TRAEFIK_CHECK_INTERVAL (default 5m)
     # Note: Execution is now handled by crond via config/watchdog/entrypoint.sh
@@ -40,7 +40,7 @@ services:
       - TZ=${TZ}
       - TRAEFIK_LISTEN_IP=${TRAEFIK_LISTEN_IP}
       - WATCHDOG_DNS_CHECK_INTERVAL=${WATCHDOG_DNS_CHECK_INTERVAL:-21600}
-      - WATCHDOG_CROWDSEC_CHECK_INTERVAL=${WATCHDOG_CROWDSEC_CHECK_INTERVAL:-3600}
+      - WATCHDOG_CROWDSEC_CHECK_INTERVAL=${WATCHDOG_CROWDSEC_CHECK_INTERVAL:-300}
       - WATCHDOG_SYSTEM_CHECK_INTERVAL=${WATCHDOG_SYSTEM_CHECK_INTERVAL:-300}
       - WATCHDOG_TRAEFIK_CHECK_INTERVAL=${WATCHDOG_TRAEFIK_CHECK_INTERVAL:-300}
       # Alert dedup window: a persistent condition re-reminds at this interval
