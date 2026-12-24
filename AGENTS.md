@@ -293,7 +293,9 @@ to docker events and joins any new `*_app` network the moment it is created
 (and re-syncs when the Traefik container is recreated, since its attachments
 die with it). Install per host with `sudo ./scripts/net-watcher-install.sh`
 (or `make net-watcher-install`); phase 0 of `make start` warns when it is not
-active. Logs: `make net-watcher-logs`.
+active. Logs: `make net-watcher-logs`. The phase-0 pre-flight warns when the
+service is not active — or is installed but older than the repo copy (missing
+the pinned-IP self-heal) or its env file lacks `REPO_DIR`.
 
 The same daemon self-heals the bouncer's **pinned-IP drift**: when the pinned
 crowdsec or redis containers are (re)started, it re-runs
