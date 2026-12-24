@@ -276,13 +276,15 @@ printf '%b\n' "${GREEN}✅ CrowdSec LAPI is healthy${NC}"
 # Check AppSec status (if enabled)
 if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
     # Probe with the dedicated healthcheck key (registered as the
-    # 'watchdog-appsec-healthcheck' bouncer): an authorized request returns
-    # HTTP 200 without flooding CrowdSec logs (a keyless probe logs an error
-    # per probe, ~288/day). Degrades safely: a 401 still proves the listener
-    # is alive (key not registered yet) — only silence means down.
-    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- --header "X-Api-Key: $AK" http://localhost:7422/ 2>&1')
+    # 'watchdog-appsec-healthcheck' bouncer): an authorized request gets a
+    # clean response without flooding CrowdSec logs (a keyless probe logs an
+    # error per probe, ~288/day). NOTE: the AppSec endpoint authenticates via
+    # X-Crowdsec-Appsec-Api-Key — X-Api-Key is the LAPI header and is ignored
+    # here. Degrades safely: ANY HTTP response (401/403/405/500) proves the
+    # listener is serving — only a network failure means down.
+    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" http://localhost:7422/ 2>&1')
     APPSEC_RC=$?
-    if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "401 Unauthorized"; then
+    if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "HTTP/1\."; then
         printf '%b\n' "${RED}❌ CrowdSec AppSec WAF is not healthy / not listening on port 7422!${NC}"
         alert_key "appsec_down" "CrowdSec AppSec WAF is <b>not healthy</b>!%0A👉 <b>Action Required:</b> Check CrowdSec logs. Verify if the AppSec block is in <code>acquis.yaml</code> and rules are loaded."
         exit 1
@@ -365,6 +367,7 @@ else
     # Process bouncers and group them by base name
     # NOTE: We read into a temp file first to avoid subshell variable scope issues
     BOUNCER_LIST_FILE=$(mktemp /tmp/crowdsec_list_XXXXXX)
+    PRUNED_PARENTS=" "
     echo "$BOUNCERS" | jq -r '.[] | "\(.name)|\(.last_pull)|\(.created_at)"' 2>/dev/null > "$BOUNCER_LIST_FILE"
 
     while IFS='|' read -r full_name last_pull created_at; do
@@ -418,6 +421,27 @@ else
                 DIFF_H=$(( (CURRENT_TIME - _lpts) / 3600 ))
             else
                 DIFF_H=0
+            fi
+            # Auto-created 'name@<ip>' clones (one per traefik container IP over
+            # time) cannot be deleted directly: cscli only warns ("delete parent
+            # bouncer instead") AND returns 0. Re-register the parent instead —
+            # dropping it removes the stale clones; the same key recreates a
+            # fresh entry on the next pull. Requires CROWDSEC_LAPI_KEY.
+            if echo "$full_name" | grep -q "@"; then
+                if [ -n "${CROWDSEC_LAPI_KEY:-}" ] && [ "$CROWDSEC_LAPI_KEY" != "REPLACE_ME" ]; then
+                    PARENT=$(echo "$full_name" | cut -d'@' -f1)
+                    case " $PRUNED_PARENTS " in
+                        *" $PARENT "*) continue ;;
+                    esac
+                    PRUNED_PARENTS="$PRUNED_PARENTS $PARENT"
+                    printf '%b\n' "${YELLOW}🧹 Re-registering bouncer '$PARENT' to drop stale auto-created clones (oldest: ${DIFF_H}h ago)${NC}"
+                    docker exec "$CROWDSEC_CONTAINER" cscli bouncers delete "$PARENT" > /dev/null 2>&1
+                    echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r KEY && cscli bouncers add '"$PARENT"' --key "$KEY"' > /dev/null 2>&1 || \
+                        printf '%b\n' "${RED}   ⚠️ Failed to re-register '$PARENT' — check the key!${NC}"
+                else
+                    printf '%b\n' "${YELLOW}🧹 Skipping auto-created bouncer $full_name (CROWDSEC_LAPI_KEY not available in the watchdog)${NC}"
+                fi
+                continue # Skip to next bouncer — don't record this one in group status
             fi
             printf '%b\n' "${YELLOW}🧹 Auto-pruning very old bouncer: $full_name (last pull: ${DIFF_H}h ago)${NC}"
             docker exec "$CROWDSEC_CONTAINER" cscli bouncers delete "$full_name" > /dev/null 2>&1

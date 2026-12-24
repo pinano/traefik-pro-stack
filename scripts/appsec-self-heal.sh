@@ -25,17 +25,18 @@ if [ -z "$CS_ID" ]; then
 fi
 
 # Same probe idiom as scripts/health.sh: an unauthenticated request to the
-# AppSec liveness probe: an authorized request (dedicated healthcheck key)
-# returns HTTP 200. A 401 still proves the listener is serving (key not
-# registered yet) — only a connection failure means down.
+# AppSec liveness probe: authenticate with the dedicated healthcheck key via
+# the X-Crowdsec-Appsec-Api-Key header (the AppSec endpoint ignores the LAPI
+# X-Api-Key header). ANY HTTP response proves the listener is serving — only
+# a connection failure means down.
 appsec_up() {
     local OUT RC
-    OUT=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CS_ID" sh -c 'wget -qO- --header "X-Api-Key: $AK" http://localhost:7422/ 2>&1')
+    OUT=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CS_ID" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" http://localhost:7422/ 2>&1')
     RC=$?
     if [ "$RC" -eq 0 ]; then
         return 0
     fi
-    echo "$OUT" | grep -q "401 Unauthorized"
+    echo "$OUT" | grep -q "HTTP/1\."
 }
 
 # 1) Grace window: a healthy reload re-binds the listener in 3-9 seconds.
