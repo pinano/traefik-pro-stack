@@ -283,7 +283,9 @@ if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
     # header and is ignored here — AND requires the protocol headers
     # (Ip/Host/Uri/Verb). Degrades safely: ANY HTTP response (401/403/405/500)
     # proves the listener is serving — only a network failure means down.
-    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
+    # The key is piped via stdin (read inside the container) instead of an
+    # exec env flag, so it never appears in the process argv (ps).
+    APPSEC_STATUS=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r AK; wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
     APPSEC_RC=$?
     if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "HTTP/1\."; then
         printf '%b\n' "${RED}❌ CrowdSec AppSec WAF is not healthy / not listening on port 7422!${NC}"
@@ -319,8 +321,10 @@ if [ "$BOUNCER_CHECK" = "1" ] && ! echo "$BOUNCERS" | jq -e 'type=="array"' >/de
 fi
 
 if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$CROWDSEC_LAPI_KEY" ]; then
-    # Test API key validity
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Api-Key: $CROWDSEC_LAPI_KEY" http://crowdsec:8080/v1/decisions/stream?startup=true)
+    # Test API key validity. The key is piped via stdin (-H @/dev/stdin) so it
+    # never appears in the process argv — an inline -H "X-Api-Key: ..." would
+    # expose it to any process listing (ps) inside the watchdog.
+    HTTP_CODE=$(printf 'X-Api-Key: %s\n' "$CROWDSEC_LAPI_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @/dev/stdin http://crowdsec:8080/v1/decisions/stream?startup=true)
     
     # Check if traefik-bouncer is registered
     HAS_TRAEFIK_BOUNCER=$(echo "$BOUNCERS" | jq -r '.[] | select(.name == "traefik-bouncer") | .name' 2>/dev/null)

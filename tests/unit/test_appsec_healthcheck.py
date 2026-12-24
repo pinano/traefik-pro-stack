@@ -35,6 +35,25 @@ def test_watchdog_receives_the_healthcheck_key():
     assert 'WATCHDOG_APPSEC_API_KEY' in compose
 
 
+def test_probes_never_pass_secrets_in_argv():
+    """Keys are piped via stdin, never expanded into a process argv.
+
+    An inline -H "X-Api-Key: $KEY" or 'docker exec -e KEY=...' exposes the
+    secret to any process listing (ps) inside the watchdog container for the
+    duration of the probe.
+    """
+    script = _read('config', 'watchdog', 'check-crowdsec.sh')
+    assert 'X-Api-Key: $CROWDSEC_LAPI_KEY' not in script, 'LAPI key passed in argv'
+    assert '-e AK=' not in script, 'AppSec key passed in argv'
+    assert '-H @/dev/stdin' in script, 'LAPI key check does not read the header from stdin'
+    for rel in (
+        'config/watchdog/check-crowdsec.sh',
+        'scripts/appsec-self-heal.sh',
+        'scripts/health.sh',
+    ):
+        assert 'read -r AK' in _read(rel), f'{rel} does not read the AppSec key from stdin'
+
+
 def test_bouncer_registration_is_idempotent():
     """Boot registers keys via pre-check, never a doomed add.
 

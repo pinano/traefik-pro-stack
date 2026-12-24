@@ -80,7 +80,9 @@ check_container "error-pages" "wget --spider --quiet http://127.0.0.1:8080/healt
 if [ "$CROWDSEC_ENABLE_VAL" != "false" ]; then
     check_container "crowdsec" "cscli lapi status"
     if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
-        APPSEC_OUT=$($DOCKER_COMPOSE exec -T -e AK="${WATCHDOG_APPSEC_API_KEY:-}" crowdsec sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
+        # The key is piped via stdin (read inside the container) so it never
+        # appears in the process argv (ps) of the compose exec client.
+        APPSEC_OUT=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | $DOCKER_COMPOSE exec -T crowdsec sh -c 'read -r AK; wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
         APPSEC_RC=$?
         if [ "$APPSEC_RC" -eq 0 ] || echo "$APPSEC_OUT" | grep -q "HTTP/1\."; then
             echo -e "🟢 \033[1mcrowdsec-appsec\033[0m: WAF Listening & Responding"
