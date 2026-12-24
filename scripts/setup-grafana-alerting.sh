@@ -133,7 +133,7 @@ read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
 🌐 <b>{{ (index .Alerts 0).Labels.host }}</b>
 
 {{ range .Alerts }}• <b>{{ .Labels.alertname }}</b>: <i>{{ .Annotations.description }}</i>
-🚦 <b>Severity:</b> {{ .Labels.severity }}
+🚦 <b>Severity:</b> {{ .Labels.severity }}{{ if .Labels.service }} · 🖥 <b>Service:</b> {{ .Labels.service }}{{ end }}
 {{ if .GeneratorURL }}🔗 <a href="{{ .GeneratorURL }}">View Alert</a>{{ end }}{{ if .SilenceURL }}  ·  🔕 <a href="{{ .SilenceURL }}">Silence</a>{{ end }}
 {{ end }}
 GOTEMPLATE
