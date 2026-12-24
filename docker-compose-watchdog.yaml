@@ -43,6 +43,10 @@ services:
       - WATCHDOG_CROWDSEC_CHECK_INTERVAL=${WATCHDOG_CROWDSEC_CHECK_INTERVAL:-3600}
       - WATCHDOG_SYSTEM_CHECK_INTERVAL=${WATCHDOG_SYSTEM_CHECK_INTERVAL:-300}
       - WATCHDOG_TRAEFIK_CHECK_INTERVAL=${WATCHDOG_TRAEFIK_CHECK_INTERVAL:-300}
+      # Alert dedup window: a persistent condition re-reminds at this interval
+      # instead of paging every check cycle (recovery notices are sent as soon
+      # as the condition clears).
+      - WATCHDOG_ALERT_REPEAT_HOURS=${WATCHDOG_ALERT_REPEAT_HOURS:-24}
       - PROJECT_NAME=${PROJECT_NAME}
       # Auto-restart: restart traefik after N consecutive unhealthy checks
       # (checks run every WATCHDOG_TRAEFIK_CHECK_INTERVAL; 3 x 5min = 15min),
@@ -54,7 +58,6 @@ services:
       - CROWDSEC_ENABLE=${CROWDSEC_ENABLE:-true}
       - CROWDSEC_BOUNCER_ENABLE=${CROWDSEC_BOUNCER_ENABLE:-true}
       - CROWDSEC_APPSEC_ENABLE=${CROWDSEC_APPSEC_ENABLE:-true}
-      - PROJECT_NAME=${PROJECT_NAME}
       - CROWDSEC_LAPI_KEY=${CROWDSEC_LAPI_KEY:-}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - TRAEFIK_ACME_ENV_TYPE=${TRAEFIK_ACME_ENV_TYPE}
