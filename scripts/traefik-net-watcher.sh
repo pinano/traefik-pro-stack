@@ -79,9 +79,10 @@ full_sync() {
 
 # --- Pinned-IP refresh ---------------------------------------------------------
 # Regenerating the dynamic config re-resolves the bouncer's pinned IPs from the
-# live containers. Debounced with a lock + quiet period so a burst of start
-# events yields one regeneration, and deduplicated with a stamp so overlapping
-# jobs skip if one just ran.
+# live containers. Non-blocking flock on the regen lock: while one job runs
+# (quiet period + regen) further events are absorbed by it. Coordinated with
+# start.sh / restart-internal.sh through the SAME stack mutex — a regeneration
+# must never race a deployment nor restart traefik under its feet.
 REGEN_LOCK=/var/lock/traefik-net-watcher-regen.lock
 REGEN_STAMP=/var/lock/traefik-net-watcher-regen.stamp
 DYN_CONFIG=config/traefik/dynamic-config/routers-generated.yaml
@@ -103,22 +104,41 @@ run_generator() {
 }
 
 regen_config() {
+    local trigger_ts
+    trigger_ts=$(date +%s)
     (
         exec 9>"$REGEN_LOCK"
-        flock -w 60 9 || exit 0
-        sleep 15                                  # quiet period: absorb bursts
-        now=$(date +%s)
+        flock -n 9 || exit 0                 # a running job absorbs this burst
+        sleep 15                             # quiet period: absorb event bursts
         stamp=$(cat "$REGEN_STAMP" 2>/dev/null || echo 0)
-        [ $((now - stamp)) -lt 10 ] && exit 0     # a previous job just ran
+        [ "${stamp:-0}" -ge "$trigger_ts" ] && exit 0   # a completed regen already covers this event
+
+        # Never race a deployment: start.sh / restart-internal.sh hold this
+        # mutex (same file, /run/lock — world-writable on Linux, where the
+        # watcher exists) for their whole run and regenerate their own config
+        # — skip if busy. The fd is opened READ-ONLY: flock does not need
+        # write access, and the watcher must never create or re-own the
+        # operator's lockfile. No file means no deployment can be holding it
+        # (start.sh creates it before locking); proceed unlocked.
+        STACK_LOCK="${STACK_RESTART_LOCK_DIR:-/run/lock}/stack-restart.lock"
+        if [ -e "$STACK_LOCK" ]; then
+            exec 8<"$STACK_LOCK"
+            if ! flock -n 8; then
+                LOG "🔒 stack operation in progress (make start/restart) — skipping regen, the deployment regenerates its own config"
+                exit 0
+            fi
+        fi
+
         if [ -z "${REPO_DIR:-}" ] || ! cd "$REPO_DIR"; then
             LOG "⚠️ REPO_DIR not set — cannot regenerate the dynamic config"
             exit 0
         fi
         before=$(md5sum "$DYN_CONFIG" 2>/dev/null | cut -d' ' -f1)
-        if run_generator >/dev/null 2>&1; then
-            echo "$now" > "$REGEN_STAMP"
+        if out=$(run_generator 2>&1); then
+            echo "$(date +%s)" > "$REGEN_STAMP"
         else
             LOG "⚠️ dynamic config regeneration failed — the watchdog will alert if drift persists"
+            LOG "⚠️ generator output: $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ')"
             exit 0
         fi
         after=$(md5sum "$DYN_CONFIG" 2>/dev/null | cut -d' ' -f1)
@@ -142,12 +162,22 @@ regen_config() {
                     LOG "⚠️ traefik restart failed — the watchdog will alert if the plugin is stuck"
             fi
         fi
-    ) 9>"$REGEN_LOCK" &
+    ) &
 }
 
 # --- Main ---------------------------------------------------------------------
 # Initial batch: cover networks created while the watcher was down.
 full_sync
+
+# Only THIS stack's pinned containers when PROJECT_NAME is known — a client
+# project's <app>-redis-1 must not trigger our regeneration. The unscoped
+# pattern is the fallback for installs without PROJECT_NAME.
+if [ -n "${PROJECT_NAME:-}" ]; then
+    PINNED_RE="^${PROJECT_NAME}-(crowdsec|redis)-"
+else
+    PINNED_RE="(crowdsec|redis)-"
+fi
+PINNED_SKIP_RE="-(db|web-ui|exporter)|^canary-"
 
 # Cover the boot race: at LXC/docker start, crowdsec and redis come up via
 # restart:unless-stopped possibly BEFORE this daemon opens its docker events
@@ -174,17 +204,11 @@ docker events \
                     LOG "🔎 Traefik container started ($name) — full re-sync"
                     full_sync
                     ;;
-                *crowdsec-*|*redis-*)
-                    case "$name" in
-                        # Databases, web UI, exporters and canary edges carry
-                        # no pinned-IP impact (only the crowdsec agent and the
-                        # redis/valkey instance are pinned into the plugin).
-                        *-db*|*web-ui*|*exporter*|canary-*) ;;
-                        *)
-                            LOG "🔎 $name (re)started — scheduling pinned-IP refresh"
-                            regen_config
-                            ;;
-                    esac
+                *)
+                    if [[ "$name" =~ $PINNED_RE ]] && ! [[ "$name" =~ $PINNED_SKIP_RE ]]; then
+                        LOG "🔎 $name (re)started — scheduling pinned-IP refresh"
+                        regen_config
+                    fi
                     ;;
             esac
             ;;
