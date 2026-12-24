@@ -220,6 +220,8 @@ groups:
                   reducer:
                     type: last
                   type: query
+              refId: C
+              type: classic_conditions
         for: 5m
         labels:
           severity: warning
