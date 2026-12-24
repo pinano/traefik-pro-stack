@@ -17,10 +17,12 @@
 #    LAPI/AppSec/Redis container IPs at config-generation time. Recreating
 #    those containers (host reboot, out-of-band compose operations) assigns
 #    new IPs and the plugin silently fail-opens until the config is
-#    regenerated. On their (re)start events the watcher re-runs the config
-#    generator — Traefik watches the dynamic-config directory, so the hot
-#    reload picks the fresh pins up with no edge restart (drift incident on
-#    alderaan, 2026-12-23).
+#    regenerated. On their (re)start events — and once at daemon startup, to
+#    cover the boot race where the containers come up before this stream —
+#    the watcher re-runs the config generator; when the generated content
+#    actually changes it restarts Traefik, because the plugin's stream
+#    ticker keeps the old endpoints across a hot reload (alderaan,
+#    2026-12-23/24).
 #
 # Pair of scripts/ensure-networks.sh, which does the same job batch-style at
 # every make start — this daemon covers the time in between.
@@ -77,11 +79,28 @@ full_sync() {
 
 # --- Pinned-IP refresh ---------------------------------------------------------
 # Regenerating the dynamic config re-resolves the bouncer's pinned IPs from the
-# live containers; Traefik hot-reloads it (providers.file watch: true). Debounced
-# with a lock + quiet period so a burst of start events yields one regeneration,
-# and deduplicated with a stamp so overlapping jobs skip if one just ran.
+# live containers. Debounced with a lock + quiet period so a burst of start
+# events yields one regeneration, and deduplicated with a stamp so overlapping
+# jobs skip if one just ran.
 REGEN_LOCK=/var/lock/traefik-net-watcher-regen.lock
 REGEN_STAMP=/var/lock/traefik-net-watcher-regen.stamp
+DYN_CONFIG=config/traefik/dynamic-config/routers-generated.yaml
+
+# generate-config.py must run as the repo owner: on hosts where the repo is
+# operated by a non-root user (Ansible-managed LXCs), a root-run would leave
+# root-owned generated files behind (atomic temp+rename re-owns the inode),
+# breaking the next operator-run make start.
+run_generator() {
+    local owner
+    owner=$(stat -c %U "$REPO_DIR" 2>/dev/null || echo root)
+    if [ "$owner" = "root" ]; then
+        python3 scripts/generate-config.py
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$owner" -- python3 scripts/generate-config.py
+    else
+        su -s /bin/sh -c 'python3 scripts/generate-config.py' "$owner"
+    fi
+}
 
 regen_config() {
     (
@@ -91,11 +110,37 @@ regen_config() {
         now=$(date +%s)
         stamp=$(cat "$REGEN_STAMP" 2>/dev/null || echo 0)
         [ $((now - stamp)) -lt 10 ] && exit 0     # a previous job just ran
-        if [ -n "${REPO_DIR:-}" ] && cd "$REPO_DIR" && python3 scripts/generate-config.py >/dev/null 2>&1; then
+        if [ -z "${REPO_DIR:-}" ] || ! cd "$REPO_DIR"; then
+            LOG "⚠️ REPO_DIR not set — cannot regenerate the dynamic config"
+            exit 0
+        fi
+        before=$(md5sum "$DYN_CONFIG" 2>/dev/null | cut -d' ' -f1)
+        if run_generator >/dev/null 2>&1; then
             echo "$now" > "$REGEN_STAMP"
-            LOG "🔁 dynamic config regenerated — bouncer pinned IPs refreshed"
         else
             LOG "⚠️ dynamic config regeneration failed — the watchdog will alert if drift persists"
+            exit 0
+        fi
+        after=$(md5sum "$DYN_CONFIG" 2>/dev/null | cut -d' ' -f1)
+        if [ "$before" = "$after" ]; then
+            LOG "🔁 dynamic config regenerated — no changes"
+            exit 0
+        fi
+        LOG "🔁 dynamic config regenerated — pinned IPs (or domains) changed"
+        # A content change right after a crowdsec/redis recreation means the
+        # pinned IPs moved. Traefik hot-reloads the file (watch: true) and
+        # rebuilds routers, but the bouncer plugin's stream ticker keeps
+        # polling the OLD endpoints (alderaan 2026-12-24: config refreshed at
+        # 11:40, plugin still failing against the dead IP at 11:53; only a
+        # traefik restart recovered it). Restart the edge on bouncer-enabled
+        # hosts — a plain reload is not enough for the plugin.
+        if grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env 2>/dev/null; then
+            traefik_ct=$(resolve_traefik)
+            if [ -n "$traefik_ct" ]; then
+                LOG "🔁 restarting traefik to re-instantiate the bouncer plugin"
+                docker restart "$traefik_ct" >/dev/null 2>&1 || \
+                    LOG "⚠️ traefik restart failed — the watchdog will alert if the plugin is stuck"
+            fi
         fi
     ) 9>"$REGEN_LOCK" &
 }
@@ -103,6 +148,14 @@ regen_config() {
 # --- Main ---------------------------------------------------------------------
 # Initial batch: cover networks created while the watcher was down.
 full_sync
+
+# Cover the boot race: at LXC/docker start, crowdsec and redis come up via
+# restart:unless-stopped possibly BEFORE this daemon opens its docker events
+# stream — those start events are lost. Regenerate once at startup: the
+# generator dedupes writes, so a healthy host pays nothing, and a host that
+# booted with drifted pins heals immediately (traefik restart included when
+# the pins actually changed).
+regen_config
 
 # Live: react to network creations and edge (re)starts.
 docker events \

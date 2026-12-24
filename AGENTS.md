@@ -298,12 +298,18 @@ service is not active — or is installed but older than the repo copy (missing
 the pinned-IP self-heal) or its env file lacks `REPO_DIR`.
 
 The same daemon self-heals the bouncer's **pinned-IP drift**: when the pinned
-crowdsec or redis containers are (re)started, it re-runs
-`scripts/generate-config.py` after a 15s quiet period (flock + stamp dedupe),
-refreshing `crowdsecLapiHost` / `crowdsecAppsecHost` / `redisCacheHost`;
-Traefik hot-reloads the dynamic directory (`watch: true`), no edge restart.
-The watchdog's drift check gives this auto-heal a 30s grace period and only
-alerts when regeneration failed; `make audit` §7 FAILs on persistent drift.
+crowdsec or redis containers are (re)started — and once at daemon startup, to
+cover the boot race where they come up before the watcher's event stream — it
+re-runs `scripts/generate-config.py` (as the repo owner, never root, so
+Ansible-managed repos don't get root-owned generated files) after a 15s quiet
+period (flock + stamp dedupe), refreshing `crowdsecLapiHost` /
+`crowdsecAppsecHost` / `redisCacheHost`. When the generated content actually
+changed, the watcher **restarts Traefik** on bouncer-enabled hosts: a hot
+reload rebuilds routers, but the plugin's stream ticker keeps polling the old
+endpoints (alderaan 2026-12-24 — config refreshed at 11:40, plugin still
+failing against the dead IP at 11:53; only a restart recovered it). The
+watchdog's drift check gives this auto-heal a 30s grace period and only
+alerts when the self-heal failed; `make audit` §7 FAILs on persistent drift.
 
 ### Security Model
 
@@ -730,6 +736,7 @@ make help        # Full list
 
 ### Future Architecture Considerations
 
+- **Static IPs for crowdsec/redis** (root-cause fix for pinned-IP drift): assigning `ipv4_address` inside pinned `ipam` subnets for the `crowdsec` and `anubis` networks would make the bouncer's pins stable across container recreations and eliminate the drift entirely — no regenerating daemon needed for that job (it would remain for the `<project>_app` auto-attach). Not done yet because it requires pinning subnets on existing networks (network recreation + brief downtime per host) and coordinated rollout across hosts.
 - **Mixed ACME Challenges**: Currently, all domains default to Let's Encrypt `tlsChallenge`. In the future, we may need to implement `httpChallenge` and `dnsChallenge` alongside `tlsChallenge` to handle domains with different configurations.
   - *Note*: This will require adding a new column to `domains.csv` to specify the challenge type per domain, which in turn will require updating the Domain Manager in the Flask Dashboard UI to parse and manage this new field.
 
