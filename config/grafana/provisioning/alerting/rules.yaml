@@ -336,6 +336,98 @@ groups:
         execErrState: Error
         isPaused: false
 
+      # --- Retired rules, kept PAUSED on purpose ---------------------------------
+      # Their metrics do not exist in Traefik v3 (verified live against
+      # /api/v1/label/__name__): they could never fire. Grafana file
+      # provisioning never deletes rules removed from the file (API DELETE
+      # returns 409 for provisioned rules), so they stay here paused to keep
+      # the file in sync with the DB. Do not unpause.
+      - uid: alert-traefik-config-reload-failure
+        title: TraefikConfigReloadFailure
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: increase(traefik_config_reloads_failure_total[5m]) or on() vector(0)
+              instant: true
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: "__expr__"
+            model:
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              refId: C
+              type: classic_conditions
+        for: 1m
+        labels:
+          severity: warning
+          host: "${DOMAIN}"
+        annotations:
+          summary: "RETIRED — metric does not exist in Traefik v3"
+          description: "Kept paused because file provisioning cannot delete rules. Do not unpause."
+        noDataState: OK
+        execErrState: Error
+        isPaused: true
+
+      - uid: alert-traefik-acme-issuance-failed
+        title: TraefikACMEIssuanceFailed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: increase(traefik_tls_cert_resolver_failures_total[5m]) or on() vector(0)
+              instant: true
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: "__expr__"
+            model:
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              refId: C
+              type: classic_conditions
+        for: 1m
+        labels:
+          severity: warning
+          host: "${DOMAIN}"
+        annotations:
+          summary: "RETIRED — metric does not exist in Traefik v3"
+          description: "Kept paused because file provisioning cannot delete rules. Do not unpause."
+        noDataState: OK
+        execErrState: Error
+        isPaused: true
+
   # ============================================
   # HOST RESOURCES (Node Exporter)
   # ============================================
