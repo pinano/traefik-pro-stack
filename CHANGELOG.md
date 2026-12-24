@@ -1,3 +1,15 @@
+## v2026.12.24 (2026-12-24)
+
+- docs: fix watchdog interval drift and document the alert dedup window (56de7a2)
+- fix(alerting): retire provisioned dead rules as paused, expose service in Telegram (034654f)
+- fix(alerting): repair never-firing Grafana alerts, prune dead rules, add PostgresDown (86a4edf)
+- fix(watchdog): deduplicate alerts, fix cron generation, enforce English alerts (f234151)
+- fix(security): harden net-watcher regen per external review (56a0e3e)
+- fix(security): net-watcher restarts the edge when pinned IPs change (23843b9)
+- feat(hardening): warn when the net-watcher is missing or outdated (e09f100)
+- docs: document the net-watcher pinned-IP self-heal (3a3ad75)
+- feat(security): self-heal bouncer pinned-IP drift on container recreation (8c9562e)
+
 ## v2026.12.23 (2026-12-23)
 
 - fix(maintenance): stop the fallback card from jumping on mobile (675702b)
