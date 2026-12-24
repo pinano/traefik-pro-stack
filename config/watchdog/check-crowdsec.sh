@@ -590,8 +590,21 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
     elif [ -z "$LIVE_LAPI" ] || [ -z "$LIVE_REDIS" ]; then
         echo "⚠️  Drift check: could not resolve live crowdsec/redis IPs — skipping."
     elif [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
-        echo "🚨 Drift detected! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
-        send_telegram "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik."
+        # The net-watcher daemon regenerates the config seconds after a
+        # container recreation. Give it a grace period and re-check: a drift
+        # that is already healing must not page anyone.
+        echo "🚨 Drift detected — re-checking in 30s (net-watcher auto-heal may be in flight)..."
+        sleep 30
+        LIVE_LAPI=$(docker inspect -f '{{(index .NetworkSettings.Networks "crowdsec").IPAddress}}' "$CS_ID" 2>/dev/null)
+        LIVE_REDIS=$(docker inspect -f '{{(index .NetworkSettings.Networks "anubis").IPAddress}}' "$RD_ID" 2>/dev/null)
+        CFG_LAPI=$(grep -m1 'crowdsecLapiHost:' "$DYN_CONFIG_FILE" | sed 's/^.*crowdsecLapiHost: *//' | cut -d: -f1)
+        CFG_REDIS=$(grep -m1 'redisCacheHost:' "$DYN_CONFIG_FILE" | sed 's/^.*redisCacheHost: *//' | cut -d: -f1)
+        if [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
+            echo "🚨 Drift persists after the grace period! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
+            send_telegram "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers and the net-watcher auto-heal did not resolve it.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik. Check <code>journalctl -u traefik-net-watcher</code> for regeneration failures."
+        else
+            echo "✅ Drift self-healed within the grace period (net-watcher regenerated the config)."
+        fi
     else
         echo "✅ Drift check: pinned IPs match the live containers (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)."
     fi
