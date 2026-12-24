@@ -39,7 +39,7 @@ groups:
             model:
               conditions:
                 - evaluator:
-                    params: [0]
+                    params: [1]
                     type: lt
                   operator:
                     type: and
@@ -82,7 +82,7 @@ groups:
             model:
               conditions:
                 - evaluator:
-                    params: [0]
+                    params: [1]
                     type: lt
                   operator:
                     type: and
@@ -125,7 +125,7 @@ groups:
             model:
               conditions:
                 - evaluator:
-                    params: [0]
+                    params: [1]
                     type: lt
                   operator:
                     type: and
@@ -168,7 +168,7 @@ groups:
             model:
               conditions:
                 - evaluator:
-                    params: [0]
+                    params: [1]
                     type: lt
                   operator:
                     type: and
@@ -186,6 +186,47 @@ groups:
         annotations:
           summary: "Node exporter is down"
           description: "Host metrics collection via node_exporter has been unavailable for more than 2 minutes."
+        noDataState: OK
+        execErrState: Alerting
+        isPaused: false
+
+      - uid: alert-postgres-down
+        title: PostgresDown
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: up{job="postgres"} or on() vector(0)
+              instant: true
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: "__expr__"
+            model:
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+        for: 5m
+        labels:
+          severity: warning
+          host: "${DOMAIN}"
+        annotations:
+          summary: "CrowdSec PostgreSQL database is down"
+          description: "The CrowdSec PostgreSQL database has been unreachable for more than 5 minutes. Ban persistence is at risk."
         noDataState: OK
         execErrState: Alerting
         isPaused: false
@@ -210,9 +251,13 @@ groups:
             datasourceUid: prometheus
             model:
               expr: |
-                (sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
-                /
-                sum(rate(traefik_service_requests_total[5m]))) or on() vector(0)
+                (
+                  (sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
+                  /
+                  sum(rate(traefik_service_requests_total[5m]))) or on() vector(0)
+                )
+                and
+                (sum(rate(traefik_service_requests_total[5m])) > 0.5)
               instant: true
               refId: A
           - refId: C
@@ -241,49 +286,6 @@ groups:
         annotations:
           summary: "High HTTP 5xx error rate on Traefik"
           description: "More than 5% of requests are returning 5xx errors."
-        noDataState: OK
-        execErrState: Error
-        isPaused: false
-
-      - uid: alert-traefik-config-reload-failure
-        title: TraefikConfigReloadFailure
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: prometheus
-            model:
-              expr: increase(traefik_config_reloads_failure_total[5m]) or on() vector(0)
-              instant: true
-              refId: A
-          - refId: C
-            relativeTimeRange:
-              from: 0
-              to: 0
-            datasourceUid: "__expr__"
-            model:
-              conditions:
-                - evaluator:
-                    params: [0]
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params: [A]
-                  reducer:
-                    type: last
-                  type: query
-              refId: C
-              type: classic_conditions
-        for: 1m
-        labels:
-          severity: warning
-          host: "${DOMAIN}"
-        annotations:
-          summary: "Traefik configuration reload failed"
-          description: "Traefik has failed configuration reload(s) in the last 5 minutes. Check dynamic config files for syntax errors."
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -330,49 +332,6 @@ groups:
         annotations:
           summary: "High P50 latency on Traefik service"
           description: "Median response time (P50) exceeds 2s on one or more services. Check backend performance or timeout settings."
-        noDataState: OK
-        execErrState: Error
-        isPaused: false
-
-      - uid: alert-traefik-acme-issuance-failed
-        title: TraefikACMEIssuanceFailed
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: prometheus
-            model:
-              expr: increase(traefik_tls_cert_resolver_failures_total[5m]) or on() vector(0)
-              instant: true
-              refId: A
-          - refId: C
-            relativeTimeRange:
-              from: 0
-              to: 0
-            datasourceUid: "__expr__"
-            model:
-              conditions:
-                - evaluator:
-                    params: [0]
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params: [A]
-                  reducer:
-                    type: last
-                  type: query
-              refId: C
-              type: classic_conditions
-        for: 1m
-        labels:
-          severity: warning
-          host: "${DOMAIN}"
-        annotations:
-          summary: "Traefik ACME certificate issuance failed"
-          description: "Traefik failed to obtain or renew an SSL certificate via ACME. Check CAA DNS records or rate limits."
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -698,7 +657,7 @@ groups:
                   type: query
               refId: C
               type: classic_conditions
-        for: 0s
+        for: 5m
         labels:
           severity: warning
           host: "${DOMAIN}"
