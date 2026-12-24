@@ -303,7 +303,9 @@ cover the boot race where they come up before the watcher's event stream — it
 re-runs `scripts/generate-config.py` (as the repo owner, never root, so
 Ansible-managed repos don't get root-owned generated files) after a 15s quiet
 period (flock + stamp dedupe), refreshing `crowdsecLapiHost` /
-`crowdsecAppsecHost` / `redisCacheHost`. When the generated content actually
+`crowdsecAppsecHost` / `redisCacheHost`. The regeneration takes the same
+stack mutex as `make start` (read-only flock — skipped while a deployment is
+running, since it regenerates its own config). When the generated content actually
 changed, the watcher **restarts Traefik** on bouncer-enabled hosts: a hot
 reload rebuilds routers, but the plugin's stream ticker keeps polling the old
 endpoints (alderaan 2026-12-24 — config refreshed at 11:40, plugin still
