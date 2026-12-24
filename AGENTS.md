@@ -155,7 +155,7 @@ make start
 | **Admin UI** | Dashboard (Flask) | `domains.csv` management + SSO provider |
 | **Security UI** | CrowdSec Web UI | Web interface for LAPI alerts and decisions |
 | **Docker Isolation** | Docker Socket Proxy | Docker API gateway with minimal privileges (HAProxy) |
-| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart. CrowdSec check also compares the bouncer's **pinned IPs** against the live crowdsec/redis containers and alerts on drift (stale config after a container recreate) |
+| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart. CrowdSec check also compares the bouncer's **pinned IPs** against the live crowdsec/redis containers: on drift it re-checks after a 30s grace period (the net-watcher auto-heal runs in ~15-20s) and only alerts when the drift persists (stale config after a container recreate that the self-heal did not resolve) |
 | **Backups** | Backrest (Restic + Rclone) | Encrypted, deduplicated backups to cloud storage |
 
 ### How Configuration Is Generated
@@ -294,6 +294,14 @@ to docker events and joins any new `*_app` network the moment it is created
 die with it). Install per host with `sudo ./scripts/net-watcher-install.sh`
 (or `make net-watcher-install`); phase 0 of `make start` warns when it is not
 active. Logs: `make net-watcher-logs`.
+
+The same daemon self-heals the bouncer's **pinned-IP drift**: when the pinned
+crowdsec or redis containers are (re)started, it re-runs
+`scripts/generate-config.py` after a 15s quiet period (flock + stamp dedupe),
+refreshing `crowdsecLapiHost` / `crowdsecAppsecHost` / `redisCacheHost`;
+Traefik hot-reloads the dynamic directory (`watch: true`), no edge restart.
+The watchdog's drift check gives this auto-heal a 30s grace period and only
+alerts when regeneration failed; `make audit` §7 FAILs on persistent drift.
 
 ### Security Model
 
@@ -673,7 +681,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | `DOMAIN` | Breaks all dashboard URLs and watchdog alerts |
 | `TRAEFIK_ACME_ENV_TYPE` | Wrong type = staging certs in production (browser warnings) or production certs during testing (rate limit hits) |
 | `CROWDSEC_ENABLE` | `false` removes the firewall entirely — only valid for temporary debugging |
-| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerate the config after recreating the redis or crowdsec containers to refresh pinned IPs. `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
+| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerating the config after recreating the redis or crowdsec containers refreshes the pinned IPs — the net-watcher daemon does this automatically on their start events (self-heal; the watchdog only alerts if it failed). `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
 | `CROWDSEC_APPSEC_ENABLE` | `false` disables the Layer-7 WAF; AppSec collections are not loaded |
 | `TRAEFIK_HSTS_MAX_AGE` | High value + no HTTPS = users blocked from the domain for up to 1 year |
 | `TRAEFIK_TIMEOUT_ACTIVE` | Too low = legitimate slow requests time out; too high = opens DoS vector |
