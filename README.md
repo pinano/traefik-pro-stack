@@ -580,11 +580,12 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `WATCHDOG_TELEGRAM_RECIPIENT_ID` | Watchdog | — | Telegram chat/group ID. |
 | `WATCHDOG_CERT_DAYS_WARNING` | Watchdog | `10` | Cert expiry warning threshold (days). |
 | `WATCHDOG_DNS_CHECK_INTERVAL` | Watchdog | `21600` | DNS check interval (seconds). |
-| `WATCHDOG_CROWDSEC_CHECK_INTERVAL` | Watchdog | `3600` | CrowdSec health check interval. |
+| `WATCHDOG_CROWDSEC_CHECK_INTERVAL` | Watchdog | `300` | CrowdSec health check interval. |
 | `WATCHDOG_SYSTEM_CHECK_INTERVAL` | Watchdog | `300` | Host resource check interval. |
 | `WATCHDOG_TRAEFIK_CHECK_INTERVAL` | Watchdog | `300` | Traefik config-drift check interval. |
 | `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` | Watchdog | `3` | Consecutive unhealthy healthchecks before the watchdog auto-restarts Traefik. |
 | `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` | Watchdog | `3600` | Minimum seconds between watchdog Traefik auto-restarts. |
+| `WATCHDOG_ALERT_REPEAT_HOURS` | Watchdog | `24` | Alert dedup window: a persistent condition alerts once and re-reminds at this interval; a single recovery notice is sent when it clears. |
 | `PROMETHEUS_RETENTION_DAYS` | Telemetry | `15` | Metrics retention. |
 | `PROMETHEUS_MEM_LIMIT` | Telemetry | `1G` | Prometheus RAM limit. |
 | `PROMETHEUS_REMOTE_WRITE_TOKEN` | Telemetry | (auto) | Bearer token for Alloy → Prometheus auth. |
