@@ -460,6 +460,36 @@ $ct"
             bad "CrowdSec bouncers missing:$missing"
         fi
     fi
+
+    # --- Bouncer pinned IPs vs live containers (drift = silent L7 fail-open:
+    # the plugin keeps talking to recreated-away container IPs while the
+    # healthcheck stays green. The watchdog alerts on it; the audit must
+    # FAIL on it too — incident 2026-12-23, drift unnoticed by the audit).
+    if [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env \
+        && [ -f config/traefik/dynamic-config/routers-generated.yaml ]; then
+        crowdsec_ct=$(docker ps -q --filter "label=com.docker.compose.service=crowdsec" 2>/dev/null | head -n 1)
+        redis_ct=$(docker ps -q --filter "label=com.docker.compose.service=redis" 2>/dev/null | head -n 1)
+        drift=""
+        pinned_summary=""
+        for pair in "crowdsecLapiHost|$crowdsec_ct" "crowdsecAppsecHost|$crowdsec_ct" "redisCacheHost|$redis_ct"; do
+            key=${pair%%|*}
+            ct=${pair#*|}
+            [ -z "$ct" ] && continue
+            pinned=$(grep -m1 "$key:" config/traefik/dynamic-config/routers-generated.yaml 2>/dev/null | awk '{print $2}' | cut -d: -f1)
+            [ -z "$pinned" ] && continue
+            pinned_summary="$pinned_summary ${key#crowdsec}=$pinned"
+            live_ips=$(docker inspect "$ct" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}},{{end}}' 2>/dev/null)
+            case ",$live_ips" in
+                *",$pinned,"*) : ;;
+                *) drift="$drift $key=$pinned" ;;
+            esac
+        done
+        if [ -n "$drift" ]; then
+            bad "Config drift: bouncer pinned IPs not held by live containers:$drift — regenerate (make start) and reload the edge"
+        else
+            ok "Bouncer pinned IPs match live containers:$pinned_summary"
+        fi
+    fi
 else
     info "Docker daemon not reachable — edge runtime invariants skipped"
 fi
