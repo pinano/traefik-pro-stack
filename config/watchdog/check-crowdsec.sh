@@ -277,12 +277,13 @@ printf '%b\n' "${GREEN}✅ CrowdSec LAPI is healthy${NC}"
 if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
     # Probe with the dedicated healthcheck key (registered as the
     # 'watchdog-appsec-healthcheck' bouncer): an authorized request gets a
-    # clean response without flooding CrowdSec logs (a keyless probe logs an
-    # error per probe, ~288/day). NOTE: the AppSec endpoint authenticates via
-    # X-Crowdsec-Appsec-Api-Key — X-Api-Key is the LAPI header and is ignored
-    # here. Degrades safely: ANY HTTP response (401/403/405/500) proves the
-    # listener is serving — only a network failure means down.
-    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" http://localhost:7422/ 2>&1')
+    # clean 200 {"action":"allow"} without flooding CrowdSec logs (a keyless
+    # or headerless probe logs an error per probe, ~288/day). NOTE: AppSec
+    # authenticates via X-Crowdsec-Appsec-Api-Key — X-Api-Key is the LAPI
+    # header and is ignored here — AND requires the protocol headers
+    # (Ip/Host/Uri/Verb). Degrades safely: ANY HTTP response (401/403/405/500)
+    # proves the listener is serving — only a network failure means down.
+    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
     APPSEC_RC=$?
     if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "HTTP/1\."; then
         printf '%b\n' "${RED}❌ CrowdSec AppSec WAF is not healthy / not listening on port 7422!${NC}"
@@ -374,6 +375,14 @@ else
         # Extract base name (e.g., traefik-bouncer from traefik-bouncer@172.19.0.6)
         base_name=$(echo "$full_name" | cut -d'@' -f1)
 
+        # The AppSec healthcheck identity never does a decisions pull: its
+        # last_pull only updates when AppSec's internal auth cache re-validates
+        # the key, so it can legitimately look older than STALE_THRESHOLD.
+        # Its liveness is already covered by the AppSec probe above — skip it.
+        if [ "$base_name" = "watchdog-appsec-healthcheck" ]; then
+            continue
+        fi
+
         IS_STALE=1
         IS_REALLY_OLD=0
         LAST_PULL_TS=""
@@ -427,9 +436,15 @@ else
             # bouncer instead") AND returns 0. Re-register the parent instead —
             # dropping it removes the stale clones; the same key recreates a
             # fresh entry on the next pull. Requires CROWDSEC_LAPI_KEY.
+            # Only for the traefik-bouncer parent: re-registering any other
+            # bouncer with the LAPI key would overwrite its own identity.
             if echo "$full_name" | grep -q "@"; then
+                PARENT=$(echo "$full_name" | cut -d'@' -f1)
+                if [ "$PARENT" != "traefik-bouncer" ]; then
+                    printf '%b\n' "${YELLOW}🧹 Skipping auto-created bouncer $full_name (parent '$PARENT' is not auto-pruned)${NC}"
+                    continue
+                fi
                 if [ -n "${CROWDSEC_LAPI_KEY:-}" ] && [ "$CROWDSEC_LAPI_KEY" != "REPLACE_ME" ]; then
-                    PARENT=$(echo "$full_name" | cut -d'@' -f1)
                     case " $PRUNED_PARENTS " in
                         *" $PARENT "*) continue ;;
                     esac

@@ -23,6 +23,9 @@ def test_appsec_probes_use_dedicated_key():
         # The AppSec endpoint authenticates via X-Crowdsec-Appsec-Api-Key
         # (the LAPI X-Api-Key header is IGNORED there — 'missing API key').
         assert 'X-Crowdsec-Appsec-Api-Key' in script, f'{rel} does not authenticate its AppSec probe'
+        # AppSec also requires the protocol headers: without
+        # X-Crowdsec-Appsec-Ip it answers 500 and logs an error per probe.
+        assert 'X-Crowdsec-Appsec-Ip' in script, f'{rel} does not send the full AppSec protocol header set'
         # Liveness degrades safely: ANY HTTP response proves the listener is up.
         assert 'HTTP/1' in script, f'{rel} lost its any-response liveness check'
 
@@ -54,8 +57,16 @@ def test_stale_bouncer_prune_handles_auto_created_clones():
     script = _read('config', 'watchdog', 'check-crowdsec.sh')
     assert 'cscli bouncers delete "$PARENT"' in script
     assert 'bouncers add \'"$PARENT"\' --key "$KEY"' in script
+    # Re-registering a foreign parent with the traefik LAPI key would
+    # overwrite that bouncer's own identity — the prune must be restricted.
+    assert '[ "$PARENT" != "traefik-bouncer" ]' in script
+    # The healthcheck identity never does a decisions pull (its last_pull is
+    # frozen by AppSec's auth cache) — it must not enter the staleness loop.
+    assert 'watchdog-appsec-healthcheck' in script
     compose = _read('docker-compose-watchdog.yaml')
     assert 'CROWDSEC_LAPI_KEY' in compose
+    # Exactly one declaration: a duplicated env key makes compose warn.
+    assert compose.count('CROWDSEC_LAPI_KEY=') == 1, 'CROWDSEC_LAPI_KEY is duplicated in the watchdog compose'
 
 
 def test_noise_fixes_in_compose_files():

@@ -51,9 +51,6 @@ services:
       # 'Unauthorized request' errors in the CrowdSec logs). Registered as
       # 'watchdog-appsec-healthcheck' by 06-boot.sh.
       - WATCHDOG_APPSEC_API_KEY=${WATCHDOG_APPSEC_API_KEY:-}
-      # Needed by the watchdog to re-register the 'traefik-bouncer' parent
-      # when pruning stale auto-created 'traefik-bouncer@<ip>' clones.
-      - CROWDSEC_LAPI_KEY=${CROWDSEC_LAPI_KEY:-}
       - PROJECT_NAME=${PROJECT_NAME}
       # Auto-restart: restart traefik after N consecutive unhealthy checks
       # (checks run every WATCHDOG_TRAEFIK_CHECK_INTERVAL; 3 x 5min = 15min),
