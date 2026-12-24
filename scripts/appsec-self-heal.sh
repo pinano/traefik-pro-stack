@@ -26,12 +26,13 @@ fi
 
 # Same probe idiom as scripts/health.sh: an unauthenticated request to the
 # AppSec liveness probe: authenticate with the dedicated healthcheck key via
-# the X-Crowdsec-Appsec-Api-Key header (the AppSec endpoint ignores the LAPI
-# X-Api-Key header). ANY HTTP response proves the listener is serving — only
-# a connection failure means down.
+# the X-Crowdsec-Appsec-Api-Key header and send the full protocol header set
+# (Ip/Host/Uri/Verb) — without them AppSec answers 500 and logs an error on
+# every probe. ANY HTTP response proves the listener is serving — only a
+# connection failure means down.
 appsec_up() {
     local OUT RC
-    OUT=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CS_ID" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" http://localhost:7422/ 2>&1')
+    OUT=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CS_ID" sh -c 'wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
     RC=$?
     if [ "$RC" -eq 0 ]; then
         return 0
