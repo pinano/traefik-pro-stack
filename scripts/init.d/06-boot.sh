@@ -157,42 +157,54 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
         fi
     fi
 
-    # Re-register the Traefik Bouncer key on each start to ensure consistency.
-    # Audit M1: rotate ONLY when the key actually changed. The old behaviour
-    # (delete → add on every boot) left a window where LAPI had no bouncer at
-    # all — and a permanent one if the add failed mid-boot (bouncer fail-open).
-    # Instead we add first: a fresh key registers immediately; an unchanged key
-    # is detected via a fingerprint file and left untouched; only a mismatching
-    # key is rotated (delete → add), when the old entry is already stale.
+    # Register/rotate bouncer keys. Idempotent: existence is pre-checked with
+    # 'cscli bouncers list' so a repeated add never hits the LAPI's unique
+    # constraint (raw 'duplicate key ... bouncers_name_key' ERROR in the
+    # database logs on every start). Rotation (delete → add) only happens when
+    # the key actually changed. The old behaviour (delete → add on every boot)
+    # left a window where LAPI had no bouncer at all — and a permanent one if
+    # the add failed mid-boot (bouncer fail-open).
     # Portability: sha256sum is GNU-only; macOS ships shasum instead
     # (same pattern as generate_hash in 02-credentials.sh).
-    if command -v sha256sum >/dev/null 2>&1; then
-        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | sha256sum | awk '{print $1}')
-    else
-        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | shasum -a 256 | awk '{print $1}')
-    fi
-    FINGERPRINT_FILE="./.bouncer_key.fingerprint"
-    STORED_FINGERPRINT=$(cat "$FINGERPRINT_FILE" 2>/dev/null || true)
-
-    ADD_EXIT=0
-    ADD_OUTPUT=$(echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add traefik-bouncer --key "$KEY"' 2>&1) || ADD_EXIT=$?
-
-    if [ "${ADD_EXIT}" -eq 0 ]; then
-        printf '%s\n' "$KEY_FINGERPRINT" > "$FINGERPRINT_FILE"
-    elif echo "$ADD_OUTPUT" | grep -qi "already exist" && [ "$KEY_FINGERPRINT" = "$STORED_FINGERPRINT" ]; then
-        echo "   ✅ Bouncer key unchanged since last boot — skipping rotation."
-    else
-        # Key changed (or fingerprint lost) → rotate. Deleting first is safe
-        # here: the previously registered key no longer matches the one the
-        # bouncer plugin uses, so that entry is already useless.
-        docker exec "$CROWDSEC_ID" cscli bouncers delete traefik-bouncer > /dev/null 2>&1 || true
-        ADD_EXIT=0
-        ADD_OUTPUT=$(echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add traefik-bouncer --key "$KEY"' 2>&1) || ADD_EXIT=$?
-        if [ "${ADD_EXIT}" -ne 0 ]; then
-            echo "❌ Error registering bouncer key: $ADD_OUTPUT"
-            exit 1
+    register_bouncer() {
+        local NAME="$1" KEY="$2" FP_FILE="$3"
+        local FP STORED LIST
+        if command -v sha256sum >/dev/null 2>&1; then
+            FP=$(printf '%s' "${KEY}" | sha256sum | awk '{print $1}')
+        else
+            FP=$(printf '%s' "${KEY}" | shasum -a 256 | awk '{print $1}')
         fi
-        printf '%s\n' "$KEY_FINGERPRINT" > "$FINGERPRINT_FILE"
+        STORED=$(cat "$FP_FILE" 2>/dev/null || true)
+        LIST=$(docker exec "$CROWDSEC_ID" cscli bouncers list -o json 2>/dev/null || echo "[]")
+        if echo "$LIST" | grep -q "\"name\": *\"${NAME}\""; then
+            if [ "$FP" = "$STORED" ]; then
+                echo "   ✅ Bouncer '${NAME}' already registered with the current key."
+                return 0
+            fi
+            # Key changed → rotate. Deleting first is safe here: the previous
+            # entry no longer matches the key the consumer uses.
+            docker exec "$CROWDSEC_ID" cscli bouncers delete "$NAME" > /dev/null 2>&1 || true
+        fi
+        if ! echo "${KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add '"$NAME"' --key "$KEY"' > /dev/null 2>&1; then
+            echo "❌ Error registering bouncer key for ${NAME}: check the CrowdSec database."
+            return 1
+        fi
+        printf '%s\n' "$FP" > "$FP_FILE"
+        echo "   ✅ Bouncer '${NAME}' registered."
+    }
+
+    if ! register_bouncer "traefik-bouncer" "${CROWDSEC_LAPI_KEY}" "./.bouncer_key.fingerprint"; then
+        exit 1
+    fi
+
+    # Dedicated AppSec healthcheck identity for the watchdog/health probes:
+    # an authorized request returns 200 silently, instead of logging an
+    # 'Unauthorized request ... missing API key' error on every 5-minute
+    # probe (~288/day/host). Non-fatal: without it the probes degrade to
+    # keyless mode (401 = still a valid liveness signal, just noisier).
+    if [ -n "${WATCHDOG_APPSEC_API_KEY:-}" ] && [ "${WATCHDOG_APPSEC_API_KEY:-}" != "REPLACE_ME" ]; then
+        register_bouncer "watchdog-appsec-healthcheck" "${WATCHDOG_APPSEC_API_KEY}" "./.watchdog_appsec_key.fingerprint" || \
+            echo "   ⚠️  AppSec healthcheck probes will fall back to keyless mode (noisy CrowdSec logs)."
     fi
 
     # ---------------------------------------------------------------------------

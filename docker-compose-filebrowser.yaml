@@ -9,7 +9,7 @@ services:
     networks:
       - admin
     environment:
-      - FB_BASEURL=/filebrowser
+      - FB_BASE_URL=/filebrowser
       - FB_DATABASE=/database/filebrowser.db
       - TZ=${TZ}
       - DASHBOARD_ADMIN_USER=${DASHBOARD_ADMIN_USER}

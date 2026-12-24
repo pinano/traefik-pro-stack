@@ -27,6 +27,7 @@ config/prometheus/remote-write-token
 
 # Bouncer key rotation fingerprint (audit M1 — runtime state)
 .bouncer_key.fingerprint
+.watchdog_appsec_key.fingerprint
 
 # Generated configuration files
 docker-compose-anubis-generated.yaml

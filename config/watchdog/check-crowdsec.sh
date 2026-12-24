@@ -275,8 +275,14 @@ printf '%b\n' "${GREEN}✅ CrowdSec LAPI is healthy${NC}"
 
 # Check AppSec status (if enabled)
 if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
-    APPSEC_STATUS=$(docker exec "$CROWDSEC_CONTAINER" sh -c 'wget -qO- http://localhost:7422/ 2>&1' || echo "failed")
-    if ! echo "$APPSEC_STATUS" | grep -q "401 Unauthorized"; then
+    # Probe with the dedicated healthcheck key (registered as the
+    # 'watchdog-appsec-healthcheck' bouncer): an authorized request returns
+    # HTTP 200 without flooding CrowdSec logs (a keyless probe logs an error
+    # per probe, ~288/day). Degrades safely: a 401 still proves the listener
+    # is alive (key not registered yet) — only silence means down.
+    APPSEC_STATUS=$(docker exec -e AK="${WATCHDOG_APPSEC_API_KEY:-}" "$CROWDSEC_CONTAINER" sh -c 'wget -qO- --header "X-Api-Key: $AK" http://localhost:7422/ 2>&1')
+    APPSEC_RC=$?
+    if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "401 Unauthorized"; then
         printf '%b\n' "${RED}❌ CrowdSec AppSec WAF is not healthy / not listening on port 7422!${NC}"
         alert_key "appsec_down" "CrowdSec AppSec WAF is <b>not healthy</b>!%0A👉 <b>Action Required:</b> Check CrowdSec logs. Verify if the AppSec block is in <code>acquis.yaml</code> and rules are loaded."
         exit 1
