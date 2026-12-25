@@ -4,7 +4,7 @@ ENV_FILE="${ENV_FILE:-./.env}"
 case "$ENV_FILE" in /*|./*|../*) ;; *) ENV_FILE="./$ENV_FILE" ;; esac
 
 # Ensure inherited environment variables don't mask missing credentials or service configs in $ENV_FILE
-unset DASHBOARD_SECRET_KEY CROWDSEC_WEB_UI_PASSWORD CROWDSEC_DB_PASSWORD CROWDSEC_LAPI_KEY REDIS_PASSWORD ANUBIS_REDIS_PRIVATE_KEY PROMETHEUS_REMOTE_WRITE_TOKEN DASHBOARD_ANUBIS_SUBDOMAIN
+unset DASHBOARD_SECRET_KEY CROWDSEC_WEB_UI_PASSWORD CROWDSEC_DB_PASSWORD CROWDSEC_LAPI_KEY WATCHDOG_APPSEC_API_KEY REDIS_PASSWORD ANUBIS_REDIS_PRIVATE_KEY PROMETHEUS_REMOTE_WRITE_TOKEN DASHBOARD_ANUBIS_SUBDOMAIN
 
 if [ -f "$ENV_FILE" ]; then
     set -a
@@ -93,6 +93,17 @@ if [ "${CROWDSEC_ENABLE:-true}" != "false" ]; then
         NEW_CS_LAPI_KEY=$(openssl rand -hex 32)
         update_env_var "CROWDSEC_LAPI_KEY" "$NEW_CS_LAPI_KEY"
         export CROWDSEC_LAPI_KEY="$NEW_CS_LAPI_KEY"
+    fi
+
+    # Watchdog AppSec healthcheck key (auto-generate on first run or if too
+    # short). Registered as the 'watchdog-appsec-healthcheck' bouncer in
+    # 06-boot.sh so the watchdog probes AppSec as an authorized client
+    # instead of logging an 'Unauthorized request' error every 5 minutes.
+    if [ -z "$WATCHDOG_APPSEC_API_KEY" ] || [ "$WATCHDOG_APPSEC_API_KEY" == "REPLACE_ME" ] || [ ${#WATCHDOG_APPSEC_API_KEY} -lt 32 ]; then
+        echo "   🔄 Generating secure AppSec healthcheck key..."
+        NEW_APPSEC_HC_KEY=$(openssl rand -hex 32)
+        update_env_var "WATCHDOG_APPSEC_API_KEY" "$NEW_APPSEC_HC_KEY"
+        export WATCHDOG_APPSEC_API_KEY="$NEW_APPSEC_HC_KEY"
     fi
 fi
 

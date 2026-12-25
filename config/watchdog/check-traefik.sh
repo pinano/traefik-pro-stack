@@ -47,6 +47,38 @@ ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
     }
 fi
 
+# --- Alert dedup (same policy as check-system.sh) -----------------------------
+# First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
+# clearing the key on the OK path sends a single recovery notice per episode.
+ALERT_STATE_DIR="/tmp/watchdog_alert_state"
+ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
+
+alert_key() {
+    KEY="$1"; MSG="$2"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
+        case "$LAST" in ''|*[!0-9]*) LAST=0;; esac
+        NOW=$(date +%s)
+        if [ $((NOW - LAST)) -lt "$ALERT_REPEAT_S" ]; then
+            echo "🔇 '$KEY' suppressed (re-reminds every $(( ALERT_REPEAT_S / 3600 ))h)"
+            return
+        fi
+    fi
+    send_telegram "$MSG"
+    mkdir -p "$ALERT_STATE_DIR"
+    echo "$(date +%s)" > "$STATE_FILE"
+}
+
+clear_key() {
+    KEY="$1"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        rm -f "$STATE_FILE"
+        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+    fi
+}
+
 # =============================================================================
 # Auto-restart on persistent unhealthy state
 # If the traefik container healthcheck reports "unhealthy" for
@@ -76,10 +108,12 @@ else
         # Notify recovery once after an automatic restart did its job
         if [ -f "$RECOVERED_FILE" ]; then
             rm -f "$RECOVERED_FILE"
-            send_telegram "✅ Traefik se ha <b>recuperado</b> tras el reinicio automático. Todo en orden."
+            send_telegram "✅ Traefik has <b>recovered</b> after the automatic restart. All is in order."
         fi
     else
-        COUNT=$(($(cat "$COUNT_FILE" 2>/dev/null) + 1))
+        PREV_COUNT=$(cat "$COUNT_FILE" 2>/dev/null)
+        case "$PREV_COUNT" in ''|*[!0-9]*) PREV_COUNT=0;; esac
+        COUNT=$((PREV_COUNT + 1))
         echo "$COUNT" > "$COUNT_FILE"
         LAST_RESTART=$(cat "$RESTART_FILE" 2>/dev/null || echo 0)
         NOW=$(date +%s)
@@ -94,13 +128,13 @@ else
                 # A new restart opens a new episode: re-arm the escalation so a
                 # failure after THIS attempt pages again.
                 rm -f "$ESCALATED_FILE"
-                send_telegram "🔄 Traefik llevaba <b>$COUNT chequeos</b> seguidos en estado <b>unhealthy</b> — ejecutado <b>reinicio automático</b>. Vigilando la recuperación..."
+                send_telegram "🔄 Traefik was <b>unhealthy</b> for <b>$COUNT consecutive checks</b> — <b>automatic restart</b> executed. Watching for recovery..."
             elif [ ! -f "$ESCALATED_FILE" ]; then
                 touch "$ESCALATED_FILE"
-                send_telegram "🚨 Traefik fue reiniciado automáticamente hace menos de 1h y <b>sigue unhealthy</b>. 👉 <b>Intervención manual necesaria</b>: revisa <code>docker logs</code> del contenedor traefik."
+                send_telegram "🚨 Traefik was automatically restarted less than 1h ago and is <b>still unhealthy</b>. 👉 <b>Manual intervention required</b>: check the traefik container's <code>docker logs</code>."
             fi
         elif [ "$UNHEALTHY_THRESHOLD" -gt 0 ]; then
-            echo "⏳ Traefik unhealthy ($COUNT/$UNHEALTHY_THRESHOLD chequeos) — esperando antes de reiniciar."
+            echo "⏳ Traefik unhealthy ($COUNT/$UNHEALTHY_THRESHOLD checks) — waiting before restarting."
         else
             echo "⏳ Traefik unhealthy ($COUNT consecutive checks) — auto-restart disabled (threshold 0, alert-only)."
         fi
@@ -131,7 +165,7 @@ done
 
 if [ -z "$RAWDATA" ] || ! echo "$RAWDATA" | jq empty 2>/dev/null; then
     printf '%b\n' "${RED}❌ Error: Could not retrieve valid configuration from Traefik API after $MAX_RETRIES attempts.${NC}"
-    send_telegram "Could not retrieve valid configuration from Traefik API!%0A👉 <b>Action Required:</b> Check if Traefik is running and has the API enabled on port 8080."
+    alert_key "api_unreachable" "Could not retrieve valid configuration from Traefik API!%0A👉 <b>Action Required:</b> Check if Traefik is running and has the API enabled on port 8080."
     exit 1
 fi
 
@@ -168,8 +202,10 @@ if [ "$ERROR_COUNT" -gt 0 ] && [ -n "$ERRORS" ]; then
     # Convert newline characters to %0A for URL encoding compatibility with send_telegram.
     ENCODED_ERRORS=$(echo "$SAFE_ERRORS" | awk '{printf "%s%%0A", $0}')
     
-    send_telegram "Traefik check detected <b>${ERROR_COUNT}</b> component(s) in error state:%0A%0A${ENCODED_ERRORS}%0A👉 <b>Action Required:</b> Inspect the Traefik dashboard or check container logs."
+    alert_key "router_errors" "Traefik check detected <b>${ERROR_COUNT}</b> component(s) in error state:%0A%0A${ENCODED_ERRORS}%0A👉 <b>Action Required:</b> Inspect the Traefik dashboard or check container logs."
     exit 1
 else
+    clear_key "api_unreachable"
+    clear_key "router_errors"
     printf '%b\n' "${GREEN}✅ Traefik check completed successfully. All components are healthy.${NC}"
 fi

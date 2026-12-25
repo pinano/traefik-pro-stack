@@ -17,7 +17,8 @@
 #   5. Docker live-restore (containers survive daemon restarts)
 #   6. Docker socket post-restore handler (refreshes stale docker.sock mounts)
 #   7. vm.overcommit_memory (recommended for Redis/Valkey stability)
-#   8. Traefik net watcher (auto-attach to <project>_app networks)
+#   8. Traefik net watcher (auto-attach + pinned-IP self-heal; also fires
+#      when the installed daemon is older than the repo copy)
 #
 # Skipped entirely when running inside a container, because we cannot
 # inspect or modify the host kernel from within a namespaced environment.
@@ -267,18 +268,39 @@ fi
 fi
 
 # ---------------------------------------------------------------------------
-# 2b. Traefik net watcher (auto-attach to <project>_app networks)
+# 2b. Traefik net watcher (auto-attach + pinned-IP self-heal)
 # ---------------------------------------------------------------------------
-# Keeps the edge joined to per-project networks as they appear, so new or
-# freshly migrated projects are routable with zero manual steps. Without it,
-# each new *_app network needs a 'make start' for the edge to join it.
-if systemctl is-active --quiet traefik-net-watcher 2>/dev/null; then
-    echo "   ✅ Traefik net watcher is active (auto-attach to *_app networks)."
-else
+# Keeps the edge joined to per-project networks as they appear, and re-runs
+# the config generator when the pinned crowdsec/redis containers are
+# recreated (bouncer pinned-IP self-heal). Without it, new *_app networks
+# need a 'make start' for the edge to join them and every container
+# recreation pages the watchdog instead of self-healing.
+DAEMON_DST="/usr/local/bin/traefik-net-watcher"
+NET_WATCHER_ENV_DST="/etc/traefik-net-watcher.env"
+if ! systemctl is-active --quiet traefik-net-watcher 2>/dev/null; then
     echo "   🟡 Traefik net watcher not active: new <project>_app networks need a"
-    echo "      'make start' for the edge to join them. Install the auto-attach with:"
+    echo "      'make start' for the edge to join them, and bouncer pinned-IP"
+    echo "      drift will page the watchdog instead of self-healing. Install with:"
     echo "        sudo ./scripts/net-watcher-install.sh"
     WARNINGS=$((WARNINGS + 1))
+elif ! cmp -s "$DAEMON_DST" ./scripts/traefik-net-watcher.sh 2>/dev/null; then
+    # Installed but older than the repo copy: an is-active check alone would
+    # report a stale install as healthy — the running daemon may predate the
+    # pinned-IP self-heal (or any future fix).
+    echo "   🟡 Traefik net watcher outdated: the installed daemon differs from"
+    echo "      scripts/traefik-net-watcher.sh (missing pinned-IP self-heal?)."
+    echo "      Upgrade in place with:"
+    echo "        sudo ./scripts/net-watcher-install.sh"
+    WARNINGS=$((WARNINGS + 1))
+elif ! grep -q '^REPO_DIR=' "$NET_WATCHER_ENV_DST" 2>/dev/null; then
+    # Old env file without REPO_DIR: the daemon runs but the self-heal cannot
+    # locate the config generator it must re-run.
+    echo "   🟡 Traefik net watcher env stale (no REPO_DIR in $NET_WATCHER_ENV_DST):"
+    echo "      the pinned-IP self-heal cannot run. Re-run the installer to bake it:"
+    echo "        sudo ./scripts/net-watcher-install.sh"
+    WARNINGS=$((WARNINGS + 1))
+else
+    echo "   ✅ Traefik net watcher is active and up to date (auto-attach + pinned-IP self-heal)."
 fi
 
 # ---------------------------------------------------------------------------

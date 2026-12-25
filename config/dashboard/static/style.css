@@ -1498,14 +1498,25 @@ select.data-input:focus {
 .login-page {
     display: flex;
     justify-content: center;
-    align-items: center;
-    height: 100vh;
+    /* Dynamic viewport units: on mobile, 100vh is the tallest possible
+       viewport (URL bar hidden) and ignores the software keyboard, so a
+       fixed height + flex centering makes the form jump and clip above
+       the fold. min-height + dvh keeps the page scroll-free while the
+       form fits, and the margin:auto child below keeps it centered but
+       never clipped when the keyboard shrinks the visible area. */
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 1rem;
+    box-sizing: border-box;
 }
 
 .login-container {
     width: 100%;
     max-width: 400px;
-    padding: 1rem;
+    /* margin:auto centers in every axis inside the flex parent, and
+       unlike align-items:center it never clips overflowing content —
+       the form stays reachable when the mobile keyboard is open. */
+    margin: auto;
 }
 
 .login-box {
@@ -1567,6 +1578,13 @@ select.data-input:focus {
     cursor: pointer;
     font-size: 0.875rem;
     font-weight: 500;
+}
+
+/* Narrow phones: trim the card padding so the form fits without scroll. */
+@media (max-width: 400px) {
+    .login-box {
+        padding: 1.5rem;
+    }
 }
 
 /* ====================================================================== */

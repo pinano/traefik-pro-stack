@@ -49,6 +49,38 @@ ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
     }
 fi
 
+# --- Alert dedup (same policy as check-system.sh) -----------------------------
+# First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
+# clearing the key on the OK path sends a single recovery notice per episode.
+ALERT_STATE_DIR="/tmp/watchdog_alert_state"
+ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
+
+alert_key() {
+    KEY="$1"; MSG="$2"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
+        case "$LAST" in ''|*[!0-9]*) LAST=0;; esac
+        NOW=$(date +%s)
+        if [ $((NOW - LAST)) -lt "$ALERT_REPEAT_S" ]; then
+            echo "🔇 '$KEY' suppressed (re-reminds every $(( ALERT_REPEAT_S / 3600 ))h)"
+            return
+        fi
+    fi
+    send_telegram "$MSG"
+    mkdir -p "$ALERT_STATE_DIR"
+    echo "$(date +%s)" > "$STATE_FILE"
+}
+
+clear_key() {
+    KEY="$1"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        rm -f "$STATE_FILE"
+        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+    fi
+}
+
 # Verify requirements (jq, openssl and date are required)
 if ! command -v jq > /dev/null 2>&1 || ! command -v openssl > /dev/null 2>&1 || ! command -v date > /dev/null 2>&1; then
     echo "❌ Error: jq, openssl, and date (from coreutils) are required."
@@ -57,15 +89,17 @@ fi
 
 if [ ! -f "$ACME_FILE" ]; then
     echo "❌ Error: $ACME_FILE not found."
-    send_telegram "ACME certificate file <code>$ACME_FILE</code> not found!%0A👉 <b>Action Required:</b> Verify that Traefik is running and the acme.json volume is correctly mapped."
+    alert_key "acme_file" "ACME certificate file <code>$ACME_FILE</code> not found!%0A👉 <b>Action Required:</b> Verify that Traefik is running and the acme.json volume is correctly mapped."
     exit 1
 fi
 
 if ! jq empty "$ACME_FILE" 2>/dev/null; then
     echo "❌ Error: $ACME_FILE contains invalid JSON."
-    send_telegram "ACME certificate file <code>$ACME_FILE</code> contains invalid JSON!%0A👉 <b>Action Required:</b> Inspect the acme.json file to locate and repair corrupted data."
+    alert_key "acme_file" "ACME certificate file <code>$ACME_FILE</code> contains invalid JSON!%0A👉 <b>Action Required:</b> Inspect the acme.json file to locate and repair corrupted data."
     exit 1
 fi
+
+clear_key "acme_file"
 
 
 # Extract all certificates (base64 encoded) from JSON into a temp file.
@@ -224,13 +258,19 @@ while IFS= read -r CERT_B64; do
 
     if [ $DIFF -lt $WARNING_SECONDS ]; then
         DAYS_LEFT=$((DIFF / 86400))
-        printf '%b\n' "${RED}[DANGER] Cert covering [$DISPLAY_DOMAINS] expires in $DAYS_LEFT days ($END_DATE_STR)${NC}"
+        if [ $DIFF -lt 0 ]; then
+            EXPIRY_NOTE="EXPIRED $(( (-DIFF) / 86400 )) days ago"
+        else
+            EXPIRY_NOTE="expires in ${DAYS_LEFT} days"
+        fi
+        printf '%b\n' "${RED}[DANGER] Cert covering [$DISPLAY_DOMAINS] ${EXPIRY_NOTE} ($END_DATE_STR)${NC}"
 
-        # Send Telegram alert
-        MESSAGE="The certificate covering <b>${DISPLAY_DOMAINS}</b> expires in <b>${DAYS_LEFT} days</b> (threshold: ${WATCHDOG_CERT_DAYS_WARNING} days).%0AAutomatic renewal has failed or is delayed.%0A👉 <b>Action Required:</b> Review Traefik renewal process immediately."
-        send_telegram "$MESSAGE"
+        # Send Telegram alert (deduplicated: the key includes the domain set so
+        # one cert's OK path cannot clear another cert's alert state)
+        alert_key "cert_expiry:$DISPLAY_DOMAINS" "The certificate covering <b>${DISPLAY_DOMAINS}</b> <b>${EXPIRY_NOTE}</b> (warning threshold: ${WATCHDOG_CERT_DAYS_WARNING} days).%0AAutomatic renewal has failed or is delayed.%0A👉 <b>Action Required:</b> Review Traefik renewal process immediately."
         ERRORS=$((ERRORS + 1))
     else
+        clear_key "cert_expiry:$DISPLAY_DOMAINS"
         printf '%b\n' "${GREEN}[OK] Cert covering [$DISPLAY_DOMAINS] ($((DIFF / 86400)) days left)${NC}"
     fi
     COUNT=$((COUNT + 1))
@@ -280,9 +320,10 @@ for ED in $EXPECTED_DOMAINS; do
 done
 
 if [ $MISSING_COUNT -gt 0 ]; then
-    MESSAGE="Found <b>${MISSING_COUNT}</b> domain(s) <b>without SSL certificate</b> in acme.json:%0A%0A${MISSING_DOMAINS}%0ATraefik could not generate the certificate for these domains.%0A👉 <b>Required action:</b> Check the DNS records or the domain's CAA configuration."
-    send_telegram "$MESSAGE"
+    alert_key "cert_missing" "Found <b>${MISSING_COUNT}</b> domain(s) <b>without SSL certificate</b> in acme.json:%0A%0A${MISSING_DOMAINS}%0ATraefik could not generate the certificate for these domains.%0A👉 <b>Required action:</b> Check the DNS records or the domain's CAA configuration."
     ERRORS=$((ERRORS + MISSING_COUNT))
+else
+    clear_key "cert_missing"
 fi
 
-echo "✅ Audit finished. $COUNT certificates checked. $MISSING_COUNT missing domains. $ERRORS alerts sent."
+echo "✅ Audit finished. $COUNT certificates checked. $MISSING_COUNT missing domains. $ERRORS alert condition(s)."

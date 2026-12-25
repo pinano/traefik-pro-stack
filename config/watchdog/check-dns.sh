@@ -49,6 +49,38 @@ ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
     }
 fi
 
+# --- Alert dedup (same policy as check-system.sh) -----------------------------
+# First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
+# clearing the key on the OK path sends a single recovery notice per episode.
+ALERT_STATE_DIR="/tmp/watchdog_alert_state"
+ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
+
+alert_key() {
+    KEY="$1"; MSG="$2"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
+        case "$LAST" in ''|*[!0-9]*) LAST=0;; esac
+        NOW=$(date +%s)
+        if [ $((NOW - LAST)) -lt "$ALERT_REPEAT_S" ]; then
+            echo "🔇 '$KEY' suppressed (re-reminds every $(( ALERT_REPEAT_S / 3600 ))h)"
+            return
+        fi
+    fi
+    send_telegram "$MSG"
+    mkdir -p "$ALERT_STATE_DIR"
+    echo "$(date +%s)" > "$STATE_FILE"
+}
+
+clear_key() {
+    KEY="$1"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        rm -f "$STATE_FILE"
+        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+    fi
+}
+
 # Helper to extract root domain (e.g. sub.example.com -> example.com)
 # Handles common double TLDs (co.uk, com.es, com.br, etc.)
 get_root_domain() {
@@ -236,12 +268,12 @@ fi
 
 # Send alert if there are confirmed mismatches
 if [ $ERRORS -gt 0 ]; then
-    MESSAGE="Found <b>${ERRORS}</b> domain(s) with DNS issues (confirmed after double-check):%0A%0A${MISMATCHED_DOMAINS}%0A👉 <b>Action Required:</b> Update DNS records to point to <code>${HOST_IP}</code>"
-    send_telegram "$MESSAGE"
+    alert_key "dns_issues" "Found <b>${ERRORS}</b> domain(s) with DNS issues (confirmed after double-check):%0A%0A${MISMATCHED_DOMAINS}%0A👉 <b>Action Required:</b> Update DNS records to point to <code>${HOST_IP}</code>"
     echo ""
     printf '%b\n' "${RED}⚠️ DNS check completed with $ERRORS confirmed error(s). Alert sent.${NC}"
 else
     echo ""
+    clear_key "dns_issues"
     printf '%b\n' "${GREEN}✅ DNS check completed. All $TOTAL domains point correctly to $HOST_IP${NC}"
 fi
 
