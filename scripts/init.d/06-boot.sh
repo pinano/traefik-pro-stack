@@ -157,42 +157,86 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
         fi
     fi
 
-    # Re-register the Traefik Bouncer key on each start to ensure consistency.
-    # Audit M1: rotate ONLY when the key actually changed. The old behaviour
-    # (delete → add on every boot) left a window where LAPI had no bouncer at
-    # all — and a permanent one if the add failed mid-boot (bouncer fail-open).
-    # Instead we add first: a fresh key registers immediately; an unchanged key
-    # is detected via a fingerprint file and left untouched; only a mismatching
-    # key is rotated (delete → add), when the old entry is already stale.
+    # Register/rotate bouncer keys. Idempotent: existence is pre-checked with
+    # 'cscli bouncers list' so a repeated add never hits the LAPI's unique
+    # constraint (raw 'duplicate key ... bouncers_name_key' ERROR in the
+    # database logs on every start). Rotation (delete → add) only happens when
+    # the key actually changed. The old behaviour (delete → add on every boot)
+    # left a window where LAPI had no bouncer at all — and a permanent one if
+    # the add failed mid-boot (bouncer fail-open).
     # Portability: sha256sum is GNU-only; macOS ships shasum instead
     # (same pattern as generate_hash in 02-credentials.sh).
-    if command -v sha256sum >/dev/null 2>&1; then
-        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | sha256sum | awk '{print $1}')
-    else
-        KEY_FINGERPRINT=$(printf '%s' "${CROWDSEC_LAPI_KEY}" | shasum -a 256 | awk '{print $1}')
-    fi
-    FINGERPRINT_FILE="./.bouncer_key.fingerprint"
-    STORED_FINGERPRINT=$(cat "$FINGERPRINT_FILE" 2>/dev/null || true)
-
-    ADD_EXIT=0
-    ADD_OUTPUT=$(echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add traefik-bouncer --key "$KEY"' 2>&1) || ADD_EXIT=$?
-
-    if [ "${ADD_EXIT}" -eq 0 ]; then
-        printf '%s\n' "$KEY_FINGERPRINT" > "$FINGERPRINT_FILE"
-    elif echo "$ADD_OUTPUT" | grep -qi "already exist" && [ "$KEY_FINGERPRINT" = "$STORED_FINGERPRINT" ]; then
-        echo "   ✅ Bouncer key unchanged since last boot — skipping rotation."
-    else
-        # Key changed (or fingerprint lost) → rotate. Deleting first is safe
-        # here: the previously registered key no longer matches the one the
-        # bouncer plugin uses, so that entry is already useless.
-        docker exec "$CROWDSEC_ID" cscli bouncers delete traefik-bouncer > /dev/null 2>&1 || true
-        ADD_EXIT=0
-        ADD_OUTPUT=$(echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add traefik-bouncer --key "$KEY"' 2>&1) || ADD_EXIT=$?
-        if [ "${ADD_EXIT}" -ne 0 ]; then
-            echo "❌ Error registering bouncer key: $ADD_OUTPUT"
-            exit 1
+    register_bouncer() {
+        local NAME="$1" KEY="$2" FP_FILE="$3"
+        local FP STORED LIST
+        if command -v sha256sum >/dev/null 2>&1; then
+            FP=$(printf '%s' "${KEY}" | sha256sum | awk '{print $1}')
+        else
+            FP=$(printf '%s' "${KEY}" | shasum -a 256 | awk '{print $1}')
         fi
-        printf '%s\n' "$KEY_FINGERPRINT" > "$FINGERPRINT_FILE"
+        STORED=$(cat "$FP_FILE" 2>/dev/null || true)
+        LIST=$(docker exec "$CROWDSEC_ID" cscli bouncers list -o json 2>/dev/null || echo "[]")
+        if echo "$LIST" | grep -q "\"name\": *\"${NAME}\""; then
+            if [ "$FP" = "$STORED" ]; then
+                echo "   ✅ Bouncer '${NAME}' already registered with the current key."
+                return 0
+            fi
+            # Key changed → rotate. Deleting first is safe here: the previous
+            # entry no longer matches the key the consumer uses.
+            docker exec "$CROWDSEC_ID" cscli bouncers delete "$NAME" > /dev/null 2>&1 || true
+        fi
+        if ! echo "${KEY}" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add '"$NAME"' --key "$KEY"' > /dev/null 2>&1; then
+            echo "❌ Error registering bouncer key for ${NAME}: check the CrowdSec database."
+            return 1
+        fi
+        printf '%s\n' "$FP" > "$FP_FILE"
+        echo "   ✅ Bouncer '${NAME}' registered."
+    }
+
+    if ! register_bouncer "traefik-bouncer" "${CROWDSEC_LAPI_KEY}" "./.bouncer_key.fingerprint"; then
+        exit 1
+    fi
+
+    # Dedicated AppSec healthcheck identity for the watchdog/health probes:
+    # an authorized request returns 200 silently, instead of logging an
+    # 'Unauthorized request ... missing API key' error on every 5-minute
+    # probe (~288/day/host). Non-fatal: without it the probes degrade to
+    # keyless mode (401 = still a valid liveness signal, just noisier).
+    if [ -n "${WATCHDOG_APPSEC_API_KEY:-}" ] && [ "${WATCHDOG_APPSEC_API_KEY:-}" != "REPLACE_ME" ]; then
+        register_bouncer "watchdog-appsec-healthcheck" "${WATCHDOG_APPSEC_API_KEY}" "./.watchdog_appsec_key.fingerprint" || \
+            echo "   ⚠️  AppSec healthcheck probes will fall back to keyless mode (noisy CrowdSec logs)."
+    fi
+
+    # ---------------------------------------------------------------------------
+    # Host firewall bouncer reconciliation.
+    # The host-level bouncer keeps its API key in /etc/crowdsec (root-owned).
+    # If the LAPI database is ever recreated, its registration is lost while
+    # the host keeps retrying with the stale key — "API error: access
+    # forbidden" every update_frequency seconds and NO nftables enforcement
+    # (seen on alderaan & bespin, 2026-12). The traefik-bouncer cannot suffer
+    # this (its key is re-registered above), so reconcile the host bouncer
+    # here: silent when registered, auto-heal when the key is readable,
+    # advisory otherwise.
+    # ---------------------------------------------------------------------------
+    if [ -f "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml" ]; then
+        if ! docker exec "$CROWDSEC_ID" cscli bouncers list -o raw 2>/dev/null | cut -d',' -f1 | grep -qx "firewall-bouncer"; then
+            FW_KEY=$(awk '$1 == "api_key:" {print $2; exit}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml 2>/dev/null | tr -d '"') || true
+            if [ -z "$FW_KEY" ]; then
+                FW_KEY=$(sudo -n awk '$1 == "api_key:" {print $2; exit}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml 2>/dev/null | tr -d '"') || true
+            fi
+            if [ -n "$FW_KEY" ]; then
+                if echo "$FW_KEY" | docker exec -i "$CROWDSEC_ID" sh -c 'read -r KEY && cscli bouncers add firewall-bouncer --key "$KEY"' > /dev/null 2>&1; then
+                    echo "   ✅ Host firewall bouncer was missing from the LAPI — re-registered (nftables bans active again)."
+                else
+                    echo "   ⚠️  Host firewall bouncer is not registered in the LAPI and auto-registration failed."
+                fi
+            else
+                echo "   ⚠️  Host firewall bouncer is installed but NOT registered in the LAPI (it logs"
+                echo "      'API error: access forbidden' and does not enforce nftables bans). Re-register it:"
+                echo "        sudo awk '/^api_key:/ {print \$2}' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml | tr -d '\"' | \\"
+                echo "          docker exec -i ${PROJECT_NAME:-stack}-crowdsec-1 sh -c 'read -r KEY && cscli bouncers add firewall-bouncer --key \"\$KEY\"'"
+            fi
+        fi
     fi
 
     # =============================================================================
@@ -203,6 +247,9 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     
     # Settings are loaded natively via mounted /etc/crowdsec/config.yaml.local override
     docker exec "$CROWDSEC_ID" kill -HUP 1 > /dev/null 2>&1 || true
+    # SIGHUP can kill the AppSec listener permanently (upstream #4545) while
+    # the LAPI healthcheck stays green — probe it and self-heal if needed.
+    bash scripts/appsec-self-heal.sh "$CROWDSEC_ID" || true
 
     docker exec "$CROWDSEC_ID" cscli machines delete "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" > /dev/null 2>&1 || true
     docker exec -e CROWDSEC_WEB_UI_PASSWORD="${CROWDSEC_WEB_UI_PASSWORD}" "$CROWDSEC_ID" sh -c 'cscli machines add "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" --password "$CROWDSEC_WEB_UI_PASSWORD" -f /dev/null' > /dev/null 2>&1 || true

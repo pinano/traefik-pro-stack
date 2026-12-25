@@ -1,3 +1,8 @@
+# Prometheus rule mirror — REFERENCE ONLY.
+# This stack has no Alertmanager: the alerts in this file never notify. The
+# notification path is the Grafana-managed mirror in
+# config/grafana/provisioning/alerting/rules.yaml (evaluated by Grafana and
+# routed to Telegram). Keep both files in sync.
 groups:
   # ============================================
   # INFRASTRUCTURE AVAILABILITY
@@ -41,6 +46,15 @@ groups:
           summary: "Node exporter is down"
           description: "Host metrics collection via node_exporter has been unavailable for more than 2 minutes."
 
+      - alert: PostgresDown
+        expr: (up{job="postgres"} or on() vector(0)) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CrowdSec PostgreSQL database is down"
+          description: "The CrowdSec PostgreSQL database has been unreachable for more than 5 minutes. Ban persistence is at risk."
+
   # ============================================
   # TRAEFIK HTTP TRAFFIC
   # ============================================
@@ -49,24 +63,19 @@ groups:
 
       - alert: HighErrorRate
         expr: |
-          (sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
-          /
-          sum(rate(traefik_service_requests_total[5m]))) or on() vector(0) > 0.05
+          (
+            (sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
+            /
+            sum(rate(traefik_service_requests_total[5m]))) or on() vector(0)
+          ) > 0.05
+          and
+          sum(rate(traefik_service_requests_total[5m])) > 0.5
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "High HTTP 5xx error rate on Traefik"
           description: "More than 5% of requests are returning 5xx errors. Current rate: {{ $value | humanizePercentage }}."
-
-      - alert: TraefikConfigReloadFailure
-        expr: (traefik_config_reloads_failure_total or on() vector(0)) > 0
-        for: 0m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Traefik configuration reload failed"
-          description: "Traefik has {{ $value }} failed configuration reload(s). Check dynamic config files for syntax errors."
 
       - alert: HighLatencyP50
         expr: |
@@ -88,8 +97,8 @@ groups:
 
       - alert: HighMemoryUsage
         expr: |
-          ((node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes)
-          / node_memory_MemTotal_bytes) or on() vector(0) > 0.90
+          (((node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes)
+          / node_memory_MemTotal_bytes) or on() vector(0)) > 0.90
         for: 5m
         labels:
           severity: warning
@@ -110,7 +119,7 @@ groups:
 
       - alert: HighCPULoad
         expr: |
-          (100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) or on() vector(0) > 85
+          ((100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) or on() vector(0)) > 85
         for: 10m
         labels:
           severity: warning
@@ -147,7 +156,7 @@ groups:
     rules:
 
       - alert: RedisHighMemoryUsage
-        expr: (redis_memory_used_bytes / redis_memory_max_bytes) or on() vector(0) > 0.85
+        expr: ((redis_memory_used_bytes / redis_memory_max_bytes) or on() vector(0)) > 0.85
         for: 5m
         labels:
           severity: warning
@@ -157,7 +166,7 @@ groups:
 
       - alert: RedisRejectedConnections
         expr: (increase(redis_rejected_connections_total[5m]) or on() vector(0)) > 0
-        for: 0m
+        for: 5m
         labels:
           severity: warning
         annotations:
@@ -183,10 +192,12 @@ groups:
       - alert: DDoSHighBlockedTraffic
         expr: |
           (
-            sum(rate(traefik_service_requests_total{code=~"429|403"}[5m]))
-            /
-            sum(rate(traefik_service_requests_total[5m]))
-          ) or on() vector(0) > 0.30
+            (
+              sum(rate(traefik_service_requests_total{code=~"429|403"}[5m]))
+              /
+              sum(rate(traefik_service_requests_total[5m]))
+            ) or on() vector(0)
+          ) > 0.30
         for: 5m
         labels:
           severity: warning

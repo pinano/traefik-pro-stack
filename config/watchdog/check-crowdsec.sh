@@ -86,6 +86,38 @@ ${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
     }
 fi
 
+# --- Alert dedup (same policy as check-system.sh) -----------------------------
+# First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
+# clearing the key on the OK path sends a single recovery notice per episode.
+ALERT_STATE_DIR="/tmp/watchdog_alert_state"
+ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
+
+alert_key() {
+    KEY="$1"; MSG="$2"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
+        case "$LAST" in ''|*[!0-9]*) LAST=0;; esac
+        NOW=$(date +%s)
+        if [ $((NOW - LAST)) -lt "$ALERT_REPEAT_S" ]; then
+            echo "🔇 '$KEY' suppressed (re-reminds every $(( ALERT_REPEAT_S / 3600 ))h)"
+            return
+        fi
+    fi
+    send_telegram "$MSG"
+    mkdir -p "$ALERT_STATE_DIR"
+    echo "$(date +%s)" > "$STATE_FILE"
+}
+
+clear_key() {
+    KEY="$1"
+    STATE_FILE="$ALERT_STATE_DIR/$KEY"
+    if [ -f "$STATE_FILE" ]; then
+        rm -f "$STATE_FILE"
+        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+    fi
+}
+
 # Helper: Convert IPv4 to long integer
 ip2long() {
     IFS='.' read -r ip1 ip2 ip3 ip4 <<EOF
@@ -170,7 +202,7 @@ done
 
 if [ -z "$REAL_CONTAINER_ID" ] || [ -z "$CONTAINER_STATUS" ]; then
     printf '%b\n' "${RED}❌ CrowdSec container not found or Docker API error after $MAX_RETRIES attempts!${NC}"
-    send_telegram "CrowdSec container not found or Docker API error!%0A👉 <b>Action Required:</b> Check if the container exists and is properly configured. If necessary, you can try restarting it (e.g., <code>make restart crowdsec</code>)."
+    alert_key "crowdsec_down" "CrowdSec container not found or Docker API error!%0A👉 <b>Action Required:</b> Check if the container exists and is properly configured. If necessary, you can try restarting it (e.g., <code>make restart crowdsec</code>)."
     exit 1
 fi
 
@@ -179,10 +211,11 @@ CROWDSEC_CONTAINER="$REAL_CONTAINER_ID"
 
 if [ "$CONTAINER_STATUS" != "running" ]; then
     printf '%b\n' "${RED}❌ CrowdSec container is not running (status: $CONTAINER_STATUS)${NC}"
-    send_telegram "CrowdSec container is <b>not running</b>!%0ACurrent status: <code>${CONTAINER_STATUS}</code>%0A👉 <b>Action Required:</b> Restart the CrowdSec container (e.g., <code>make restart crowdsec</code>)."
+    alert_key "crowdsec_down" "CrowdSec container is <b>not running</b>!%0ACurrent status: <code>${CONTAINER_STATUS}</code>%0A👉 <b>Action Required:</b> Restart the CrowdSec container (e.g., <code>make restart crowdsec</code>)."
     exit 1
 fi
 
+clear_key "crowdsec_down"
 printf '%b\n' "${GREEN}✅ CrowdSec container is running${NC}"
 
 # Check CrowdSec PostgreSQL Database status (if container exists)
@@ -200,9 +233,10 @@ if [ -n "$DB_CONTAINER_ID" ]; then
 
     if [ "$DB_STATUS" != "running" ] || [ "$DB_HEALTH" = "unhealthy" ]; then
         printf '%b\n' "${RED}❌ CrowdSec PostgreSQL DB is not healthy (status: $DB_STATUS, health: $DB_HEALTH)${NC}"
-        send_telegram "CrowdSec PostgreSQL Database is <b>unhealthy or stopped</b>!%0AStatus: <code>${DB_STATUS}</code>, Health: <code>${DB_HEALTH}</code>%0A👉 <b>Action Required:</b> Check Postgres logs (e.g., <code>make logs crowdsec-db</code>)."
+        alert_key "crowdsec_db" "CrowdSec PostgreSQL Database is <b>unhealthy or stopped</b>!%0AStatus: <code>${DB_STATUS}</code>, Health: <code>${DB_HEALTH}</code>%0A👉 <b>Action Required:</b> Check Postgres logs (e.g., <code>make logs crowdsec-db</code>)."
         exit 1
     fi
+    clear_key "crowdsec_db"
     printf '%b\n' "${GREEN}✅ CrowdSec PostgreSQL DB is healthy${NC}"
 fi
 
@@ -232,20 +266,33 @@ if [ $LAPI_EXIT_CODE -ne 0 ]; then
     # Strip HTML special characters from LAPI output before embedding in the alert
     # to prevent broken HTML formatting in Telegram.
     LAPI_SAFE=$(echo "$LAPI_STATUS" | head -5 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    send_telegram "CrowdSec LAPI is <b>not healthy</b>!%0A%0AError output:%0A<pre>${LAPI_SAFE}</pre>%0A👉 <b>Action Required:</b> Check CrowdSec logs, and if necessary, restart the container (e.g., <code>make restart crowdsec</code>)."
+    alert_key "lapi_down" "CrowdSec LAPI is <b>not healthy</b>!%0A%0AError output:%0A<pre>${LAPI_SAFE}</pre>%0A👉 <b>Action Required:</b> Check CrowdSec logs, and if necessary, restart the container (e.g., <code>make restart crowdsec</code>)."
     exit 1
 fi
 
+clear_key "lapi_down"
 printf '%b\n' "${GREEN}✅ CrowdSec LAPI is healthy${NC}"
 
 # Check AppSec status (if enabled)
 if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
-    APPSEC_STATUS=$(docker exec "$CROWDSEC_CONTAINER" sh -c 'wget -qO- http://localhost:7422/ 2>&1' || echo "failed")
-    if ! echo "$APPSEC_STATUS" | grep -q "401 Unauthorized"; then
+    # Probe with the dedicated healthcheck key (registered as the
+    # 'watchdog-appsec-healthcheck' bouncer): an authorized request gets a
+    # clean 200 {"action":"allow"} without flooding CrowdSec logs (a keyless
+    # or headerless probe logs an error per probe, ~288/day). NOTE: AppSec
+    # authenticates via X-Crowdsec-Appsec-Api-Key — X-Api-Key is the LAPI
+    # header and is ignored here — AND requires the protocol headers
+    # (Ip/Host/Uri/Verb). Degrades safely: ANY HTTP response (401/403/405/500)
+    # proves the listener is serving — only a network failure means down.
+    # The key is piped via stdin (read inside the container) instead of an
+    # exec env flag, so it never appears in the process argv (ps).
+    APPSEC_STATUS=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r AK; wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
+    APPSEC_RC=$?
+    if [ "$APPSEC_RC" -ne 0 ] && ! echo "$APPSEC_STATUS" | grep -q "HTTP/1\."; then
         printf '%b\n' "${RED}❌ CrowdSec AppSec WAF is not healthy / not listening on port 7422!${NC}"
-        send_telegram "CrowdSec AppSec WAF is <b>not healthy</b>!%0A👉 <b>Action Required:</b> Check CrowdSec logs. Verify if the AppSec block is in <code>acquis.yaml</code> and rules are loaded."
+        alert_key "appsec_down" "CrowdSec AppSec WAF is <b>not healthy</b>!%0A👉 <b>Action Required:</b> Check CrowdSec logs. Verify if the AppSec block is in <code>acquis.yaml</code> and rules are loaded."
         exit 1
     fi
+    clear_key "appsec_down"
     printf '%b\n' "${GREEN}✅ CrowdSec AppSec WAF is healthy${NC}"
 fi
 
@@ -267,15 +314,17 @@ BOUNCER_COUNT=$(echo "$BOUNCERS" | jq 'length' 2>/dev/null || echo "0")
 # (LAPI 403 fail-open). Skip the delete/re-add and staleness paths instead.
 if [ "$BOUNCER_CHECK" = "1" ] && ! echo "$BOUNCERS" | jq -e 'type=="array"' >/dev/null 2>&1; then
     echo "⚠️ Could not list bouncers from LAPI (transient docker/cscli failure) — skipping bouncer self-heal/staleness checks this run."
-    send_telegram "CrowdSec watchdog could not list bouncers from LAPI. Bouncer self-heal and staleness checks were skipped this run."
+    alert_key "bouncer_list_error" "CrowdSec watchdog could not list bouncers from LAPI. Bouncer self-heal and staleness checks were skipped this run."
     BOUNCER_CHECK=0
     BOUNCERS="[]"
     BOUNCER_COUNT="unknown"
 fi
 
 if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$CROWDSEC_LAPI_KEY" ]; then
-    # Test API key validity
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Api-Key: $CROWDSEC_LAPI_KEY" http://crowdsec:8080/v1/decisions/stream?startup=true)
+    # Test API key validity. The key is piped via stdin (-H @/dev/stdin) so it
+    # never appears in the process argv — an inline -H "X-Api-Key: ..." would
+    # expose it to any process listing (ps) inside the watchdog.
+    HTTP_CODE=$(printf 'X-Api-Key: %s\n' "$CROWDSEC_LAPI_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @/dev/stdin http://crowdsec:8080/v1/decisions/stream?startup=true)
     
     # Check if traefik-bouncer is registered
     HAS_TRAEFIK_BOUNCER=$(echo "$BOUNCERS" | jq -r '.[] | select(.name == "traefik-bouncer") | .name' 2>/dev/null)
@@ -307,8 +356,10 @@ if [ "$BOUNCER_CHECK" = "0" ]; then
     : # bouncer intentionally disabled — no "no bouncers registered" alert
 elif [ "$BOUNCER_COUNT" = "0" ] || [ -z "$BOUNCER_COUNT" ]; then
     printf '%b\n' "${YELLOW}⚠️ No bouncers registered with CrowdSec${NC}"
-    send_telegram "No bouncers are registered with CrowdSec!%0A%0A👉 <b>Action Required:</b> Register the Traefik bouncer to enable protection. If they should be registered, try restarting the container (e.g., <code>make restart crowdsec</code>)."
+    alert_key "no_bouncers" "No bouncers are registered with CrowdSec!%0A%0A👉 <b>Action Required:</b> Register the Traefik bouncer to enable protection. If they should be registered, try restarting the container (e.g., <code>make restart crowdsec</code>)."
 else
+    clear_key "no_bouncers"
+    clear_key "bouncer_list_error"
     printf '%b\n' "${GREEN}✅ $BOUNCER_COUNT bouncer(s) registered${NC}"
 
     CURRENT_TIME=$(date +%s)
@@ -321,11 +372,20 @@ else
     # Process bouncers and group them by base name
     # NOTE: We read into a temp file first to avoid subshell variable scope issues
     BOUNCER_LIST_FILE=$(mktemp /tmp/crowdsec_list_XXXXXX)
+    PRUNED_PARENTS=" "
     echo "$BOUNCERS" | jq -r '.[] | "\(.name)|\(.last_pull)|\(.created_at)"' 2>/dev/null > "$BOUNCER_LIST_FILE"
 
     while IFS='|' read -r full_name last_pull created_at; do
         # Extract base name (e.g., traefik-bouncer from traefik-bouncer@172.19.0.6)
         base_name=$(echo "$full_name" | cut -d'@' -f1)
+
+        # The AppSec healthcheck identity never does a decisions pull: its
+        # last_pull only updates when AppSec's internal auth cache re-validates
+        # the key, so it can legitimately look older than STALE_THRESHOLD.
+        # Its liveness is already covered by the AppSec probe above — skip it.
+        if [ "$base_name" = "watchdog-appsec-healthcheck" ]; then
+            continue
+        fi
 
         IS_STALE=1
         IS_REALLY_OLD=0
@@ -374,6 +434,33 @@ else
                 DIFF_H=$(( (CURRENT_TIME - _lpts) / 3600 ))
             else
                 DIFF_H=0
+            fi
+            # Auto-created 'name@<ip>' clones (one per traefik container IP over
+            # time) cannot be deleted directly: cscli only warns ("delete parent
+            # bouncer instead") AND returns 0. Re-register the parent instead —
+            # dropping it removes the stale clones; the same key recreates a
+            # fresh entry on the next pull. Requires CROWDSEC_LAPI_KEY.
+            # Only for the traefik-bouncer parent: re-registering any other
+            # bouncer with the LAPI key would overwrite its own identity.
+            if echo "$full_name" | grep -q "@"; then
+                PARENT=$(echo "$full_name" | cut -d'@' -f1)
+                if [ "$PARENT" != "traefik-bouncer" ]; then
+                    printf '%b\n' "${YELLOW}🧹 Skipping auto-created bouncer $full_name (parent '$PARENT' is not auto-pruned)${NC}"
+                    continue
+                fi
+                if [ -n "${CROWDSEC_LAPI_KEY:-}" ] && [ "$CROWDSEC_LAPI_KEY" != "REPLACE_ME" ]; then
+                    case " $PRUNED_PARENTS " in
+                        *" $PARENT "*) continue ;;
+                    esac
+                    PRUNED_PARENTS="$PRUNED_PARENTS $PARENT"
+                    printf '%b\n' "${YELLOW}🧹 Re-registering bouncer '$PARENT' to drop stale auto-created clones (oldest: ${DIFF_H}h ago)${NC}"
+                    docker exec "$CROWDSEC_CONTAINER" cscli bouncers delete "$PARENT" > /dev/null 2>&1
+                    echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r KEY && cscli bouncers add '"$PARENT"' --key "$KEY"' > /dev/null 2>&1 || \
+                        printf '%b\n' "${RED}   ⚠️ Failed to re-register '$PARENT' — check the key!${NC}"
+                else
+                    printf '%b\n' "${YELLOW}🧹 Skipping auto-created bouncer $full_name (CROWDSEC_LAPI_KEY not available in the watchdog)${NC}"
+                fi
+                continue # Skip to next bouncer — don't record this one in group status
             fi
             printf '%b\n' "${YELLOW}🧹 Auto-pruning very old bouncer: $full_name (last pull: ${DIFF_H}h ago)${NC}"
             docker exec "$CROWDSEC_CONTAINER" cscli bouncers delete "$full_name" > /dev/null 2>&1
@@ -425,7 +512,9 @@ else
     done
 
     if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$STALE_ALERTS" ]; then
-        send_telegram "Some bouncers appear to be stale:%0A%0A${STALE_ALERTS}%0A👉 <b>Action Required:</b> Access the host to check CrowdSec log/status. If the issue persists, try restarting it (e.g., <code>make restart crowdsec</code>)."
+        alert_key "bouncers_stale" "Some bouncers appear to be stale:%0A%0A${STALE_ALERTS}%0A�� <b>Action Required:</b> Access the host to check CrowdSec log/status. If the issue persists, try restarting it (e.g., <code>make restart crowdsec</code>)."
+    else
+        clear_key "bouncers_stale"
     fi
 
     rm -rf "$GROUP_DIR"
@@ -590,9 +679,24 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
     elif [ -z "$LIVE_LAPI" ] || [ -z "$LIVE_REDIS" ]; then
         echo "⚠️  Drift check: could not resolve live crowdsec/redis IPs — skipping."
     elif [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
-        echo "🚨 Drift detected! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
-        send_telegram "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik."
+        # The net-watcher daemon regenerates the config seconds after a
+        # container recreation. Give it a grace period and re-check: a drift
+        # that is already healing must not page anyone.
+        echo "🚨 Drift detected — re-checking in 30s (net-watcher auto-heal may be in flight)..."
+        sleep 30
+        LIVE_LAPI=$(docker inspect -f '{{(index .NetworkSettings.Networks "crowdsec").IPAddress}}' "$CS_ID" 2>/dev/null)
+        LIVE_REDIS=$(docker inspect -f '{{(index .NetworkSettings.Networks "anubis").IPAddress}}' "$RD_ID" 2>/dev/null)
+        CFG_LAPI=$(grep -m1 'crowdsecLapiHost:' "$DYN_CONFIG_FILE" | sed 's/^.*crowdsecLapiHost: *//' | cut -d: -f1)
+        CFG_REDIS=$(grep -m1 'redisCacheHost:' "$DYN_CONFIG_FILE" | sed 's/^.*redisCacheHost: *//' | cut -d: -f1)
+        if [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
+            echo "🚨 Drift persists after the grace period! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
+            alert_key "config_drift" "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers and the net-watcher auto-heal did not resolve it.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik. Check <code>journalctl -u traefik-net-watcher</code> for regeneration failures."
+        else
+            clear_key "config_drift"
+            echo "✅ Drift self-healed within the grace period (net-watcher regenerated the config)."
+        fi
     else
+        clear_key "config_drift"
         echo "✅ Drift check: pinned IPs match the live containers (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)."
     fi
 fi
@@ -622,8 +726,9 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
         done
         if [ -n "$DETACHED" ]; then
             echo "🚨 Attachment check: traefik is NOT attached to:$DETACHED"
-            send_telegram "🚨 <b>Traefik network detach</b>: the traefik container is not attached to:<code>${DETACHED}</code>%0AThe bouncer cannot reach LAPI/Redis and every request is failing open (no WAF, no bans).%0A👉 <b>Action required:</b> run <code>scripts/ensure-networks.sh</code> (or <code>make start</code>) to re-attach."
+            alert_key "net_detach" "🚨 <b>Traefik network detach</b>: the traefik container is not attached to:<code>${DETACHED}</code>%0AThe bouncer cannot reach LAPI/Redis and every request is failing open (no WAF, no bans).%0A👉 <b>Action required:</b> run <code>scripts/ensure-networks.sh</code> (or <code>make start</code>) to re-attach."
         else
+            clear_key "net_detach"
             echo "✅ Attachment check: traefik is attached to crowdsec and anubis."
         fi
     fi

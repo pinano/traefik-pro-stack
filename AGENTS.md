@@ -155,7 +155,7 @@ make start
 | **Admin UI** | Dashboard (Flask) | `domains.csv` management + SSO provider |
 | **Security UI** | CrowdSec Web UI | Web interface for LAPI alerts and decisions |
 | **Docker Isolation** | Docker Socket Proxy | Docker API gateway with minimal privileges (HAProxy) |
-| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart. CrowdSec check also compares the bouncer's **pinned IPs** against the live crowdsec/redis containers and alerts on drift (stale config after a container recreate) |
+| **Monitor** | Watchdog | SSL, DNS, CrowdSec health checks → Telegram. Traefik check also **auto-restarts** the container after `WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD` (3) consecutive unhealthy healthchecks — at most once per `WATCHDOG_TRAEFIK_RESTART_COOLDOWN` (1h), escalating to a human-intervention alert if it stays unhealthy after a restart. CrowdSec check also compares the bouncer's **pinned IPs** against the live crowdsec/redis containers: on drift it re-checks after a 30s grace period (the net-watcher auto-heal runs in ~15-20s) and only alerts when the drift persists (stale config after a container recreate that the self-heal did not resolve). All check scripts deduplicate Telegram alerts: a persistent condition alerts on first sight, re-reminds every `WATCHDOG_ALERT_REPEAT_HOURS` (24h) instead of paging on every cycle, and sends a single recovery notice when it clears |
 | **Backups** | Backrest (Restic + Rclone) | Encrypted, deduplicated backups to cloud storage |
 
 ### How Configuration Is Generated
@@ -238,9 +238,16 @@ Sidecar sshd lines are labeled `type: sshd` so the hub's `sshd-logs` parser hand
 
 Databases default to loopback-only publications (host-side dumps keep working) and are acquired via acquis-base.yaml Block 3 (`.*-db`, `type: mysql`). When a database is published beyond loopback, this makes it protected end to end:
 
-1. **Parser**: the hub's `crowdsecurity/mysql-logs` only matches the MySQL 8 `[Note]` variant of `Access denied`; MariaDB emits `[Warning]`. The local parser `s01-parse/mariadb-logs.yaml` (`custom/mariadb-logs`) fills the gap and sets the same fields (`log_type=mysql_failed_auth`, `source_ip`, `user`).
+1. **Parser**: the hub's `crowdsecurity/mysql-logs` only matches the MySQL 8 `[Note]` variant of `Access denied`; MariaDB emits `[Warning]`. The local parser `s01-parse/mariadb-logs.yaml` (`custom/mariadb-logs`) fills the gap and sets the same fields (`log_type=mysql_failed_auth`, `source_ip`, `user`). Note that MariaDB's timestamp (`2026-12-22  1:30:06`, single-digit hour + double space) defeats `%{TIMESTAMP_ISO8601}` (requires a two-digit hour), so the parser captures the timestamp components and rebuilds a normalized `evt.StrTime` with plain `+` concatenation — `Cat()` does not exist in CrowdSec's expression engine and crashes it at parser load (incident 2026-12-23).
 2. **Scenario**: `crowdsecurity/mysql-bf` (installed automatically at boot by 06-boot.sh when missing — the collection lives in the persistent data volume).
 3. **Ban**: `firewall-bouncer` drops the attacker IP at the host level; docker NAT preserves real source IPs.
+
+#### SIGHUP Reload Can Kill the AppSec Listener (upstream #4545)
+
+Both boot paths that reload CrowdSec configuration via `kill -HUP 1` (`06-boot.sh` after regenerating `config.yaml.local`, `restart-internal.sh` after a `profiles.yaml` captcha change) are exposed to [crowdsecurity/crowdsec#4545](https://github.com/crowdsecurity/crowdsec/issues/4545) (open, v1.8.3 affected): on reload, the new AppSec TCP bind races the old server's port release (proxy keep-alives), fails once, and the runner exits silently — no retry, no crash. The LAPI keeps serving and the container healthcheck (`cscli lapi status`) stays green, so **WAF inspection silently stops** while bans keep working (stream mode + redis cache; the bouncer plugin fails open with `crowdsecAppsecUnreachableBlock: false`). Symptom: `wget http://localhost:7422/` inside the container returns `connection refused` instead of `401 Unauthorized` (incident on alderaan 2026-12-23; recovered with `make restart s=crowdsec`).
+
+The behavior is racy: a single HUP usually re-binds within 3–9s (reproduced on oracle), overlapping HUPs widen the failure window, and the death may be permanent. `scripts/appsec-self-heal.sh <container>` runs after every HUP: it polls the listener for ~20s (covers the racy recovery without an unnecessary restart) and, when the listener is dead, restores it with a targeted `docker restart` plus a second poll; it escalates loudly if still down. Do not remove the probe when touching the reload paths, and prefer `docker restart` over SIGHUP when a reload is not required.
+
 
 Two load-order gotchas learned the hard way:
 
@@ -286,7 +293,25 @@ to docker events and joins any new `*_app` network the moment it is created
 (and re-syncs when the Traefik container is recreated, since its attachments
 die with it). Install per host with `sudo ./scripts/net-watcher-install.sh`
 (or `make net-watcher-install`); phase 0 of `make start` warns when it is not
-active. Logs: `make net-watcher-logs`.
+active. Logs: `make net-watcher-logs`. The phase-0 pre-flight warns when the
+service is not active — or is installed but older than the repo copy (missing
+the pinned-IP self-heal) or its env file lacks `REPO_DIR`.
+
+The same daemon self-heals the bouncer's **pinned-IP drift**: when the pinned
+crowdsec or redis containers are (re)started — and once at daemon startup, to
+cover the boot race where they come up before the watcher's event stream — it
+re-runs `scripts/generate-config.py` (as the repo owner, never root, so
+Ansible-managed repos don't get root-owned generated files) after a 15s quiet
+period (flock + stamp dedupe), refreshing `crowdsecLapiHost` /
+`crowdsecAppsecHost` / `redisCacheHost`. The regeneration takes the same
+stack mutex as `make start` (read-only flock — skipped while a deployment is
+running, since it regenerates its own config). When the generated content actually
+changed, the watcher **restarts Traefik** on bouncer-enabled hosts: a hot
+reload rebuilds routers, but the plugin's stream ticker keeps polling the old
+endpoints (alderaan 2026-12-24 — config refreshed at 11:40, plugin still
+failing against the dead IP at 11:53; only a restart recovered it). The
+watchdog's drift check gives this auto-heal a 30s grace period and only
+alerts when the self-heal failed; `make audit` §7 FAILs on persistent drift.
 
 ### Security Model
 
@@ -640,6 +665,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | Auto-generated `@docker` routers isolated from public entryPoints (`asDefault` loopback sink, unmatchable `defaultRule`, `websecure` default TLS) | ✅ Done | `traefik.yaml.template`, `scripts/audit.sh`, `test_traefik_static_hardening.py` |
 | Network segmentation: `admin`/`observability`/`<project>_app` planes; panels and telemetry off the edge network; Traefik auto-attach via `ensure-networks.sh` + dashboard apply-flow sync | ✅ Done | `docker-compose-*.yaml`, `scripts/ensure-networks.sh`, `config/dashboard/utils/system.py` |
 | `crowdsec` network declared for the edge traefik (compose + `ensure-networks.sh` attach list): pinned LAPI/AppSec IPs were unreachable after any traefik recreation → silent WAF fail-open (incident 2026-12-20) | ✅ Done | `docker-compose-edge.yaml`, `scripts/ensure-networks.sh` |
+| Host firewall bouncer reconciliation at boot: a recreated LAPI database orphaned the host bouncer's registration → `API error: access forbidden` every 10s and no nftables enforcement (incident 2026-12-23, alderaan/bespin/oracle). Boot re-registers it from the root-owned key file (direct read or `sudo -n`), advisory otherwise | ✅ Done | `scripts/init.d/06-boot.sh` |
 | Watchdog: traefik attachment check (crowdsec/anubis networks) + pinned-IP drift alert | ✅ Done | `config/watchdog/check-crowdsec.sh` |
 | Recurring restore test (`make restore-test`): restores a nightly dump into a disposable MariaDB and row-verifies it | ✅ Done | `scripts/restore-test.sh`, `docs/SECURITY-AUDIT-CHECKLIST.md` §9 |
 | Canary edge (`make canary`): disposable traefik+plugin clone validates upgrades with router/AppSec/CAPTCHA E2E checks from an untrusted source IP | ✅ Done | `scripts/canary.sh`, `docs/CANARY.md` |
@@ -665,7 +691,7 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 | `DOMAIN` | Breaks all dashboard URLs and watchdog alerts |
 | `TRAEFIK_ACME_ENV_TYPE` | Wrong type = staging certs in production (browser warnings) or production certs during testing (rate limit hits) |
 | `CROWDSEC_ENABLE` | `false` removes the firewall entirely — only valid for temporary debugging |
-| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerate the config after recreating the redis or crowdsec containers to refresh pinned IPs. `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
+| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerating the config after recreating the redis or crowdsec containers refreshes the pinned IPs — the net-watcher daemon does this automatically on their start events (self-heal; the watchdog only alerts if it failed). `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
 | `CROWDSEC_APPSEC_ENABLE` | `false` disables the Layer-7 WAF; AppSec collections are not loaded |
 | `TRAEFIK_HSTS_MAX_AGE` | High value + no HTTPS = users blocked from the domain for up to 1 year |
 | `TRAEFIK_TIMEOUT_ACTIVE` | Too low = legitimate slow requests time out; too high = opens DoS vector |
@@ -712,6 +738,7 @@ make help        # Full list
 
 ### Future Architecture Considerations
 
+- **Static IPs for crowdsec/redis** (root-cause fix for pinned-IP drift): assigning `ipv4_address` inside pinned `ipam` subnets for the `crowdsec` and `anubis` networks would make the bouncer's pins stable across container recreations and eliminate the drift entirely — no regenerating daemon needed for that job (it would remain for the `<project>_app` auto-attach). Not done yet because it requires pinning subnets on existing networks (network recreation + brief downtime per host) and coordinated rollout across hosts.
 - **Mixed ACME Challenges**: Currently, all domains default to Let's Encrypt `tlsChallenge`. In the future, we may need to implement `httpChallenge` and `dnsChallenge` alongside `tlsChallenge` to handle domains with different configurations.
   - *Note*: This will require adding a new column to `domains.csv` to specify the challenge type per domain, which in turn will require updating the Domain Manager in the Flask Dashboard UI to parse and manage this new field.
 
