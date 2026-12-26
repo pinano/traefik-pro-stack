@@ -89,10 +89,12 @@ if [ -f "domains.csv" ]; then
 fi
 
 # ─── Security-tier self-heal (pinned-IP chicken-and-egg) ────────────────────
-# If crowdsec/redis containers were removed out-of-band (docker compose down,
-# prune), config generation would abort before the phase that recreates them.
-# Create them up front when missing; silent no-op with the stack running.
-source ./scripts/ensure-security-tier.sh
+# Moved into scripts/init.d/03-security-tier.sh: on a clean clone the tier
+# bind-mount sources (valkey-generated.conf, config.yaml.local, acquis.yaml,
+# profiles.yaml) must be rendered BEFORE 'docker compose up' creates the
+# containers, and the tier must be up BEFORE generate-config.py pins the live
+# IPs. The init.d chain encodes exactly that order; sourcing it here (before
+# 02-credentials.sh) started postgres with empty credentials on clean clones.
 
 # =============================================================================
 # TERMINAL RESTORATION

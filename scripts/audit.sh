@@ -106,9 +106,15 @@ case "$ANUBIS_MEM_LIMIT_UPPER" in
     "")               info "ANUBIS_MEM_LIMIT unset — compose default (256M) applies" ;;
     *)                ok "Anubis memory limit: ${ANUBIS_MEM_LIMIT} per instance" ;;
 esac
-# M6: crowdsec-web-ui must authenticate on its own (defense in depth)
-if grep -q "AUTH_ENABLED=true" docker-compose-security.yaml 2>/dev/null; then
-    ok "crowdsec-web-ui has its own auth enabled"
+# M6: crowdsec-web-ui must authenticate on its own (defense in depth).
+# Parametrized via .env; the compose default keeps it enabled.
+if grep -qE 'AUTH_ENABLED=\$\{CROWDSEC_WEB_UI_AUTH_ENABLED:-true\}' docker-compose-security.yaml 2>/dev/null \
+    || grep -q "AUTH_ENABLED=true" docker-compose-security.yaml 2>/dev/null; then
+    if [ "$(grep -E '^CROWDSEC_WEB_UI_AUTH_ENABLED=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"')" = "false" ]; then
+        warn "crowdsec-web-ui runs with CROWDSEC_WEB_UI_AUTH_ENABLED=false — the UI relies solely on edge middleware (audit M6)."
+    else
+        ok "crowdsec-web-ui has its own auth enabled"
+    fi
 else
     warn "crowdsec-web-ui runs with AUTH_ENABLED=false — the UI relies solely on edge middleware (audit M6)."
 fi
@@ -479,6 +485,15 @@ $ct"
             [ -z "$pinned" ] && continue
             pinned_summary="$pinned_summary ${key#crowdsec}=$pinned"
             live_ips=$(docker inspect "$ct" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}},{{end}}' 2>/dev/null)
+            # Docker 29.x renders a missing IPAddress as the literal 'invalid
+            # IP' — dropping those tokens avoids a false drift while the
+            # container is starting; with no valid IP left there is nothing
+            # meaningful to compare against.
+            live_ips=$(echo "$live_ips" | sed 's/invalid IP,\?//g')
+            if [ -z "$live_ips" ]; then
+                info "Bouncer pinned-IP check: $ct has no IP yet (starting?) — skipped"
+                continue
+            fi
             case ",$live_ips" in
                 *",$pinned,"*) : ;;
                 *) drift="$drift $key=$pinned" ;;

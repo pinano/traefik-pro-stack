@@ -139,6 +139,18 @@ def resolve_docker_ip(container: str, network: str, attempts: int = 5, delay: fl
                 capture_output=True, text=True, timeout=10,
             )
             ip = result.stdout.strip()
+            # Docker 29.x renders .IPAddress (netip.Addr) as the literal string
+            # 'invalid IP' when the container has no IP on that network yet
+            # (starting/recreating). It is non-empty but NOT an IP: validate
+            # strictly and retry, otherwise a bogus value gets pinned into the
+            # bouncer config and every request fails with "'http://invalid
+            # IP:8080/' must be a valid URL" until the next regeneration.
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                if ip:
+                    last_error = f"docker inspect returned a non-IP value: '{ip}' (Docker 29.x renders a missing IPAddress as 'invalid IP')"
+                ip = ""
             if ip:
                 return ip
             detail = (result.stderr or '').strip()

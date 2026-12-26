@@ -45,7 +45,7 @@ def test_probes_never_pass_secrets_in_argv():
     script = _read('config', 'watchdog', 'check-crowdsec.sh')
     assert 'X-Api-Key: $CROWDSEC_LAPI_KEY' not in script, 'LAPI key passed in argv'
     assert '-e AK=' not in script, 'AppSec key passed in argv'
-    assert '-H @/dev/stdin' in script, 'LAPI key check does not read the header from stdin'
+    assert 'read -r KEY' in script, 'LAPI key check does not read the key from stdin'
     for rel in (
         'config/watchdog/check-crowdsec.sh',
         'scripts/appsec-self-heal.sh',

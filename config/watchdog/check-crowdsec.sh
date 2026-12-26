@@ -320,34 +320,46 @@ if [ "$BOUNCER_CHECK" = "1" ] && ! echo "$BOUNCERS" | jq -e 'type=="array"' >/de
     BOUNCER_COUNT="unknown"
 fi
 
-if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$CROWDSEC_LAPI_KEY" ]; then
-    # Test API key validity. The key is piped via stdin (-H @/dev/stdin) so it
-    # never appears in the process argv — an inline -H "X-Api-Key: ..." would
-    # expose it to any process listing (ps) inside the watchdog.
-    HTTP_CODE=$(printf 'X-Api-Key: %s\n' "$CROWDSEC_LAPI_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @/dev/stdin http://crowdsec:8080/v1/decisions/stream?startup=true)
-    
+if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$WATCHDOG_APPSEC_API_KEY" ]; then
+    # LAPI auth probe with the DEDICATED healthcheck key — never with the
+    # traefik-bouncer key: LAPI registers every authenticated source IP as an
+    # auto-created 'traefik-bouncer@<ip>' clone, so probing from the watchdog
+    # polluted the registry with stale 'curl' clones on every watchdog IP
+    # change. Running inside the crowdsec container the source IP is 127.0.0.1
+    # (stable) and any clone lands under the already-excluded
+    # 'watchdog-appsec-healthcheck' identity. Key piped via stdin (never argv).
+    HTTP_CODE=$(printf '%s\n' "$WATCHDOG_APPSEC_API_KEY" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r KEY; wget -qO- -S --header "X-Api-Key: $KEY" -T 20 "http://localhost:8080/v1/decisions/stream?startup=true" 2>&1' | sed -n 's/^ *HTTP\/1\.[01] \([0-9]*\).*/\1/p' | head -n 1)
+
     # Check if traefik-bouncer is registered
     HAS_TRAEFIK_BOUNCER=$(echo "$BOUNCERS" | jq -r '.[] | select(.name == "traefik-bouncer") | .name' 2>/dev/null)
-    
-    if [ "$HTTP_CODE" = "403" ] || [ -z "$HAS_TRAEFIK_BOUNCER" ]; then
-        printf '%b\n' "${YELLOW}🔧 Self-healing: traefik-bouncer is missing or unauthorized (LAPI returned HTTP $HTTP_CODE). Re-registering...${NC}"
-        
+
+    if [ -n "$HTTP_CODE" ] && [ "$HTTP_CODE" != "200" ]; then
+        # The healthcheck identity itself is broken (boot registration failed,
+        # key rotated out-of-band). Never re-register traefik-bouncer because
+        # of it: the traefik key lives in the generated edge config.
+        printf '%b\n' "${RED}❌ LAPI auth probe failed with the dedicated healthcheck key (HTTP $HTTP_CODE)${NC}"
+        alert_key "lapi_probe_auth" "🚨 <b>CrowdSec LAPI rejected the watchdog's healthcheck key</b> (HTTP $HTTP_CODE).%0A👉 Re-run <code>make start</code> so 06-boot.sh re-registers <code>watchdog-appsec-healthcheck</code>."
+    fi
+
+    if [ -z "$HAS_TRAEFIK_BOUNCER" ]; then
+        printf '%b\n' "${YELLOW}🔧 Self-healing: traefik-bouncer is missing from LAPI. Re-registering...${NC}"
+
         # Delete the bouncer if it exists to avoid duplicate/mismatched registration
         docker exec "$CROWDSEC_CONTAINER" cscli bouncers delete traefik-bouncer >/dev/null 2>&1 || true
-        
+
         # Register the bouncer securely
         ADD_OUTPUT=$(echo "${CROWDSEC_LAPI_KEY}" | docker exec -i "$CROWDSEC_CONTAINER" sh -c 'read -r KEY && cscli bouncers add traefik-bouncer --key "$KEY"' 2>&1)
         ADD_EXIT=$?
-        
+
         if [ $ADD_EXIT -eq 0 ]; then
             printf '%b\n' "${GREEN}✅ Self-healing succeeded: traefik-bouncer registered successfully.${NC}"
             # Refresh bouncer list and count
             BOUNCERS=$(docker exec "$CROWDSEC_CONTAINER" cscli bouncers list -o json 2>/dev/null)
             BOUNCER_COUNT=$(echo "$BOUNCERS" | jq 'length' 2>/dev/null || echo "0")
-            send_telegram "Self-healing triggered: traefik-bouncer was missing or unauthorized (LAPI returned 403) and has been successfully re-registered."
+            send_telegram "Self-healing triggered: traefik-bouncer was missing and has been successfully re-registered."
         else
             printf '%b\n' "${RED}❌ Self-healing failed: $ADD_OUTPUT${NC}"
-            send_telegram "Self-healing failed: traefik-bouncer is missing or unauthorized, and re-registration failed. Error: $ADD_OUTPUT"
+            send_telegram "Self-healing failed: traefik-bouncer is missing, and re-registration failed. Error: $ADD_OUTPUT"
         fi
     fi
 fi
@@ -661,6 +673,14 @@ echo "   - Alerts (24h): $ALERTS_24H"
 # =============================================================================
 DYN_CONFIG_FILE="${WATCHDOG_DYN_CONFIG_FILE:-/traefik-dynamic-config/routers-generated.yaml}"
 
+# Docker 29.x renders .IPAddress (now netip.Addr) as the literal string
+# 'invalid IP' when the container has no IP on that network yet (starting,
+# recreated). Normalize it to empty so the drift check treats it as
+# 'not resolvable yet' instead of comparing a bogus value against the pin.
+is_valid_ip() {
+    echo "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+
 if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
     echo ""
     echo "🔍 Checking pinned-IP drift (generated config vs live containers)..."
@@ -669,6 +689,8 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
     RD_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" --filter "label=com.docker.compose.service=redis" 2>/dev/null | head -n 1)
     LIVE_LAPI=$(docker inspect -f '{{(index .NetworkSettings.Networks "crowdsec").IPAddress}}' "$CS_ID" 2>/dev/null)
     LIVE_REDIS=$(docker inspect -f '{{(index .NetworkSettings.Networks "anubis").IPAddress}}' "$RD_ID" 2>/dev/null)
+    is_valid_ip "$LIVE_LAPI" || LIVE_LAPI=""
+    is_valid_ip "$LIVE_REDIS" || LIVE_REDIS=""
 
     # Pinned values from the generated config (first occurrence wins).
     CFG_LAPI=$(grep -m1 'crowdsecLapiHost:' "$DYN_CONFIG_FILE" | sed 's/^.*crowdsecLapiHost: *//' | cut -d: -f1)
@@ -686,9 +708,13 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
         sleep 30
         LIVE_LAPI=$(docker inspect -f '{{(index .NetworkSettings.Networks "crowdsec").IPAddress}}' "$CS_ID" 2>/dev/null)
         LIVE_REDIS=$(docker inspect -f '{{(index .NetworkSettings.Networks "anubis").IPAddress}}' "$RD_ID" 2>/dev/null)
+        is_valid_ip "$LIVE_LAPI" || LIVE_LAPI=""
+        is_valid_ip "$LIVE_REDIS" || LIVE_REDIS=""
         CFG_LAPI=$(grep -m1 'crowdsecLapiHost:' "$DYN_CONFIG_FILE" | sed 's/^.*crowdsecLapiHost: *//' | cut -d: -f1)
         CFG_REDIS=$(grep -m1 'redisCacheHost:' "$DYN_CONFIG_FILE" | sed 's/^.*redisCacheHost: *//' | cut -d: -f1)
-        if [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
+        if [ -z "$LIVE_LAPI" ] || [ -z "$LIVE_REDIS" ]; then
+            echo "ℹ️  Drift re-check: live crowdsec/redis IPs still unresolvable (containers starting?) — skipping, no alert."
+        elif [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then
             echo "🚨 Drift persists after the grace period! generated (LAPI=$CFG_LAPI, redis=$CFG_REDIS) vs live (LAPI=$LIVE_LAPI, redis=$LIVE_REDIS)"
             alert_key "config_drift" "🚨 <b>Config drift</b>: the bouncer's pinned IPs no longer match the live containers and the net-watcher auto-heal did not resolve it.%0A- generated: LAPI <code>${CFG_LAPI:-?}</code>, Redis <code>${CFG_REDIS:-?}</code>%0A- live: LAPI <code>${LIVE_LAPI:-?}</code>, Redis <code>${LIVE_REDIS:-?}</code>%0A👉 <b>Action required:</b> regenerate the config (<code>make start</code>) and restart traefik. Check <code>journalctl -u traefik-net-watcher</code> for regeneration failures."
         else
