@@ -241,6 +241,13 @@ else
     exit 1
 fi
 
+# The web-ui application config is NOT rendered here on purpose: the upstream
+# image chowns /app/data (its bind mount) to the container user on every boot,
+# so an operator-rendered config.yaml would create a permission fight. The
+# docker-compose web-ui service instead carries the non-deprecated CONFIG_*
+# environment overrides (CONFIG_AUTH_ENABLED, CONFIG_UI_TIME_ZONE, ...), which
+# the app applies over its own config.yaml on every boot.
+
 
 # valkey-generated.conf and config.yaml.local are now rendered by
 # 03-security-tier.sh — BEFORE the security tier boots, so the bind-mount

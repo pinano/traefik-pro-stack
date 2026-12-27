@@ -34,7 +34,7 @@ appsec_up() {
     local OUT RC
     # The key is piped via stdin (read inside the container) so it never
     # appears in the process argv (ps) of the docker client.
-    OUT=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | docker exec -i "$CS_ID" sh -c 'read -r AK; wget -qO- -S --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
+    OUT=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | docker exec -i "$CS_ID" sh -c 'read -r AK; wget -qO- -S -U "watchdog-probe/1.0" --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
     RC=$?
     if [ "$RC" -eq 0 ]; then
         return 0

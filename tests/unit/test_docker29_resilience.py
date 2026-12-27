@@ -6,11 +6,13 @@ Covers:
 - the watchdog LAPI probe using a dedicated identity (no traefik-bouncer
   pollution with auto-created 'traefik-bouncer@<watchdog_ip>' clones)
 - bootstrap ordering: security assets rendered BEFORE the security tier boots
-- crowdsec-web-ui AUTH_ENABLED parametrization (audit M6)
+- crowdsec-web-ui configured via the non-deprecated CONFIG_* env overrides
+  (the legacy env-based settings are deprecated and ignored upstream)
 - docker-socket-proxy healthchecks proving daemon connectivity (/_ping)
 """
 import ast
 import os
+import re
 import textwrap
 import types
 
@@ -164,12 +166,42 @@ def test_init_d_glob_ordering_renders_before_generate():
 
 
 # ---------------------------------------------------------------------------
-# Fix 4: crowdsec-web-ui AUTH_ENABLED parametrization
+# Fix 4: crowdsec-web-ui config.yaml rendered from template (deprecated envs)
 # ---------------------------------------------------------------------------
 
-def test_webui_auth_is_parametrized_and_defaults_on():
+def _webui_service_block(compose):
+    """Return the crowdsec-web-ui service block of a compose file."""
+    start = compose.index('  crowdsec-web-ui:')
+    m = re.search(r'^  [a-zA-Z0-9_-]+:', compose[start + 5:], flags=re.M)
+    return compose[start:] if m is None else compose[start: start + 5 + m.start()]
+
+
+def test_webui_uses_non_deprecated_config_env():
     compose = _read('docker-compose-security.yaml')
-    assert 'AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}' in compose
+    block = _webui_service_block(compose)
+    # The upstream image ignores these as soon as /app/data/config.yaml exists.
+    for deprecated in ('- BASE_PATH=', '- TZ=${TZ}', '- AUTH_ENABLED=',
+                       '- CROWDSEC_URL=', '- CROWDSEC_USER=',
+                       '- CROWDSEC_PROMETHEUS_URL=', '- CROWDSEC_LOOKBACK_PERIOD=',
+                       '- CROWDSEC_PASSWORD='):
+        assert deprecated not in block, f'deprecated env {deprecated!r} must be gone'
+    # Non-deprecated CONFIG_* overrides, applied over the app-managed YAML on
+    # every boot (verified against the image's config loader).
+    for needed in ('CONFIG_SERVER_BASE_PATH=/crowdsec',
+                   'CONFIG_UI_TIME_ZONE=${TZ:-UTC}',
+                   'CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}',
+                   'CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}',
+                   'CONFIG_INSTANCE_LAPI_URL=http://crowdsec:8080',
+                   'CONFIG_INSTANCE_LAPI_AUTH_TYPE=password',
+                   'CONFIG_INSTANCE_LAPI_AUTH_USERNAME=${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}',
+                   'CONFIG_INSTANCE_LAPI_AUTH_PASSWORD=${CROWDSEC_WEB_UI_PASSWORD:-}',
+                   'CONFIG_INSTANCE_METRICS_URL=http://crowdsec:6060/metrics',
+                   'CONFIG_INSTANCE_METRICS_AUTH_TYPE=none'):
+        assert needed in block, f'missing {needed}'
+    # The app chowns its data dir to the container user on every boot — do not
+    # render config files into it (permission fight with the entrypoint).
+    assert 'config.yaml.template' not in _read('scripts', 'init.d', '04-assets.sh')
+
 
 def test_env_dist_documents_the_webui_auth_knob():
     dist = _read('.env.dist')
@@ -179,7 +211,9 @@ def test_env_dist_documents_the_webui_auth_knob():
 
 def test_audit_m6_check_understands_the_parametrized_form():
     audit = _read('scripts', 'audit.sh')
-    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED' in audit
+    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED' in audit  # the .env knob (compose default true)
+    assert "grep -E '^CROWDSEC_WEB_UI_AUTH_ENABLED=' .env" in audit, \
+        'M6 must read the effective .env value (CONFIG_AUTH_ENABLED defaults to true)'
 
 
 # ---------------------------------------------------------------------------

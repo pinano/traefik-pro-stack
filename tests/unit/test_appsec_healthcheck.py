@@ -94,3 +94,25 @@ def test_noise_fixes_in_compose_files():
     assert 'FB_BASEURL=' not in fb
     grafana = _read('docker-compose-observability.yaml')
     assert 'GF_SECURITY_X_XSS_PROTECTION=false' in grafana
+
+
+def test_probes_send_a_named_user_agent():
+    """CrowdSec warns 'bad user agent Wget' on busybox wget's default UA.
+
+    Every probe (LAPI + AppSec in all three scripts) must identify itself
+    with a named 'name/version' User-Agent.
+    """
+    assert _read('config', 'watchdog', 'check-crowdsec.sh').count('-U "watchdog-probe/1.0"') == 2, \
+        'both the LAPI and the AppSec probe in the watchdog check must set the UA'
+    for rel in ('scripts/appsec-self-heal.sh', 'scripts/health.sh'):
+        script = _read(*rel.split('/'))
+        assert '-U "watchdog-probe/1.0"' in script, f'{rel} AppSec probe must set the UA'
+
+
+def test_acquis_database_regexps_are_anchored():
+    """A loose '.*-db' also matches the stack's own PostgreSQL container
+    (stack-crowdsec-db-1) and feeds it to the mysql parser."""
+    acquis = _read('config', 'crowdsec', 'acquis-base.yaml')
+    assert '".*-db$"' in acquis
+    assert '".*-mariadb$"' in acquis
+    assert '".*-db"' not in acquis, 'unanchored regexp must not survive'

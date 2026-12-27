@@ -187,22 +187,30 @@ services:
       - crowdsec
     command: [ "node", "dist/server/index.js" ]
     environment:
-      - CROWDSEC_URL=http://crowdsec:8080
-      - CROWDSEC_USER=${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}
-      - CROWDSEC_PASSWORD=${CROWDSEC_WEB_UI_PASSWORD:-}
-      - BASE_PATH=/crowdsec
-      - TZ=${TZ}
+      # Non-deprecated CONFIG_* settings: the app applies them over its own
+      # /app/data/config.yaml on every boot. The legacy names (BASE_PATH, TZ,
+      # AUTH_ENABLED, CROWDSEC_URL, CROWDSEC_USER, CROWDSEC_PROMETHEUS_URL,
+      # CROWDSEC_LOOKBACK_PERIOD) are deprecated upstream and must not return.
+      - CONFIG_SERVER_BASE_PATH=/crowdsec
+      - CONFIG_UI_TIME_ZONE=${TZ:-UTC}
       # Own login on top of the edge middleware chain (defense in depth, audit
-      # M6). Credentials are the LAPI machine user registered by 06-boot.sh.
-      # NOTE (upstream semantics): 'true' forces auth on NEW databases; a data
-      # dir migrated from an old unauthenticated version keeps its state — the
-      # first visit then shows the initial-administrator setup wizard (behind
-      # the dashboard SSO). Set CROWDSEC_WEB_UI_AUTH_ENABLED=false to rely
-      # solely on the dashboard SSO gate.
-      - AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}
+      # M6). 'true' forces auth on NEW databases; a data dir migrated from an
+      # old unauthenticated version keeps its state — the first visit then
+      # shows the one-time administrator setup wizard (behind the dashboard
+      # SSO). Set CROWDSEC_WEB_UI_AUTH_ENABLED=false to rely solely on the
+      # dashboard SSO gate.
+      - CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}
+      - CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}
+      # LAPI machine user (re-registered by 06-boot.sh on every boot, so the
+      # password below always matches). The value is resolved via {env: ...}
+      # indirection — it is never written into the app-managed config.yaml.
+      - CONFIG_INSTANCE_LAPI_URL=http://crowdsec:8080
+      - CONFIG_INSTANCE_LAPI_AUTH_TYPE=password
+      - CONFIG_INSTANCE_LAPI_AUTH_USERNAME=${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}
+      - CONFIG_INSTANCE_LAPI_AUTH_PASSWORD=${CROWDSEC_WEB_UI_PASSWORD:-}
+      - CONFIG_INSTANCE_METRICS_URL=http://crowdsec:6060/metrics
+      - CONFIG_INSTANCE_METRICS_AUTH_TYPE=none
       - NODE_OPTIONS=--max-old-space-size=512
-      - CROWDSEC_LOOKBACK_PERIOD=${CROWDSEC_LOOKBACK_PERIOD:-7d}
-      - CROWDSEC_PROMETHEUS_URL=http://crowdsec:6060/metrics
     volumes:
       - ./config/crowdsec-web-ui:/app/data
       - /etc/localtime:/etc/localtime:ro

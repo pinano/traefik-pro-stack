@@ -33,11 +33,13 @@ labels:
 # suffixes exist across hosts). Failed logins ("Access denied") feed
 # crowdsecurity/mysql-bf, so a database published beyond loopback gets
 # bruteforce protection at the firewall-bouncer level.
+# The $ anchors are mandatory: a loose '.*-db' also matches this stack's own
+# PostgreSQL container (stack-crowdsec-db-1) and feeds it to the mysql parser.
 # Startup lines stay unparsed by design — parsed=0 with no attacks is normal.
 source: docker
 docker_host: "tcp://docker-socket-proxy:2375"
 container_name_regexp:
- - ".*-db"
- - ".*-mariadb"
+ - ".*-db$"
+ - ".*-mariadb$"
 labels:
   type: mysql
