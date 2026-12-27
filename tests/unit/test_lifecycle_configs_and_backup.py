@@ -7,19 +7,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_03_config_generator_acquis_profiles_and_scenario(tmp_path):
+def test_03_config_generator_acquis_profiles_and_scenario_cleanup(tmp_path):
     cs_dir = tmp_path / "config" / "crowdsec"
     (cs_dir / "scenarios").mkdir(parents=True)
 
     shutil.copy2(REPO_ROOT / "config" / "crowdsec" / "acquis-base.yaml", cs_dir / "acquis-base.yaml")
     shutil.copy2(REPO_ROOT / "config" / "crowdsec" / "profiles-base.yaml", cs_dir / "profiles-base.yaml")
     shutil.copy2(REPO_ROOT / "config" / "crowdsec" / "captcha_keys.csv.dist", cs_dir / "captcha_keys.csv.dist")
-    shutil.copy2(
-        REPO_ROOT / "config" / "crowdsec" / "scenarios" / "traefik-flood-429.yaml.dist",
-        cs_dir / "scenarios" / "traefik-flood-429.yaml.dist",
+
+    # Orphan from a host that deployed the removed custom/traefik-flood-429
+    # scenario: the generator must delete it so a CrowdSec restart unloads it.
+    (cs_dir / "scenarios" / "traefik-flood-429.yaml").write_text(
+        "type: leaky\nname: custom/traefik-flood-429\n", encoding="utf-8"
     )
 
-    # Case A: AppSec + RateLimit ban + active CAPTCHA entry
+    # Case A: AppSec + active CAPTCHA entry
     (cs_dir / "captcha_keys.csv").write_text(
         "# root_domain, provider, site_key, secret_key\n"
         "example.com, turnstile, 0x4AAAAA, 0x4BBBBB\n",
@@ -29,7 +31,6 @@ def test_03_config_generator_acquis_profiles_and_scenario(tmp_path):
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "CROWDSEC_ENABLE": "true",
         "CROWDSEC_APPSEC_ENABLE": "true",
-        "CROWDSEC_RATE_LIMIT_BAN_ENABLE": "true",
         "CROWDSEC_COLLECTIONS": "crowdsecurity/traefik",
         "PROJECT_NAME": "stack",
     }
@@ -43,9 +44,10 @@ def test_03_config_generator_acquis_profiles_and_scenario(tmp_path):
     assert res_a.returncode == 0, res_a.stderr
     assert "traefikAppSec" in (cs_dir / "acquis.yaml").read_text(encoding="utf-8")
     assert "name: captcha_remediation" in (cs_dir / "profiles.yaml").read_text(encoding="utf-8")
-    assert (cs_dir / "scenarios" / "traefik-flood-429.yaml").exists()
+    assert "traefik-flood-429" not in (cs_dir / "profiles.yaml").read_text(encoding="utf-8")
+    assert not (cs_dir / "scenarios" / "traefik-flood-429.yaml").exists()
 
-    # Case B: AppSec off + RateLimit off + commented-only CAPTCHA CSV
+    # Case B: AppSec off + commented-only CAPTCHA CSV
     (cs_dir / "captcha_keys.csv").write_text(
         "# root_domain, provider, site_key, secret_key\n"
         "# example.com, turnstile, 0x4AAAAA, 0x4BBBBB\n",
@@ -55,7 +57,6 @@ def test_03_config_generator_acquis_profiles_and_scenario(tmp_path):
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "CROWDSEC_ENABLE": "true",
         "CROWDSEC_APPSEC_ENABLE": "false",
-        "CROWDSEC_RATE_LIMIT_BAN_ENABLE": "false",
         "CROWDSEC_COLLECTIONS": "crowdsecurity/traefik",
         "PROJECT_NAME": "stack",
     }

@@ -103,7 +103,7 @@ if [ "$HAS_ACTIVE_CAPTCHAS" = "true" ]; then
 
 name: captcha_remediation
 filters:
- - Alert.Remediation == true && Alert.GetScope() == "Ip" && (Alert.GetScenario() contains "http" || Alert.GetScenario() contains "traefik-flood-429") && !(Alert.GetScenario() contains "appsec")
+ - Alert.Remediation == true && Alert.GetScope() == "Ip" && Alert.GetScenario() contains "http" && !(Alert.GetScenario() contains "appsec")
 decisions:
  - type: captcha
    duration: 4h
@@ -155,21 +155,14 @@ else
 fi
 
 # =============================================================================
-# PHASE 2d: Handle custom scenarios
+# PHASE 2d: Orphan custom-scenario cleanup
 # =============================================================================
-SCENARIO_SRC="./config/crowdsec/scenarios/traefik-flood-429.yaml.dist"
-SCENARIO_DST="./config/crowdsec/scenarios/traefik-flood-429.yaml"
-
-if [[ "${CROWDSEC_RATE_LIMIT_BAN_ENABLE:-true}" == "true" ]]; then
-    if [ -f "$SCENARIO_SRC" ]; then
-        # Copy dynamically to ensure update-on-boot works
-        cp "$SCENARIO_SRC" "$SCENARIO_DST"
-    fi
-else
-    if [ -f "$SCENARIO_DST" ]; then
-        rm -f "$SCENARIO_DST"
-    fi
-fi
+# custom/traefik-flood-429 was removed from the stack: it escalated a symptom
+# the rate limiter had already handled (50+ 429s) into a 4h CAPTCHA, and 85%
+# of its alerts were Google fetchers (host-g, 4 weeks). Hosts that deployed it
+# keep a stale copy in the bind-mounted scenarios dir — delete it so the next
+# CrowdSec restart unloads the scenario.
+rm -f ./config/crowdsec/scenarios/traefik-flood-429.yaml
 
 # Build Compose command with or without CrowdSec profile
 # Enforce project name to avoid conflicts when running from within a container
@@ -191,9 +184,6 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     fi
     if [ "$HAS_ACTIVE_CAPTCHAS" = "true" ]; then
         SHIELDS="$SHIELDS, CAPTCHA"
-    fi
-    if [[ "${CROWDSEC_RATE_LIMIT_BAN_ENABLE:-true}" == "true" ]]; then
-        SHIELDS="$SHIELDS, Rate-Limit"
     fi
     echo "   🛡️ Security Shields: ${SHIELDS} enabled."
 else
