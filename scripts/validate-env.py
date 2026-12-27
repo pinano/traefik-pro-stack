@@ -128,7 +128,7 @@ def sync_env(dist_file, env_file):
 
 def main():
     parser = argparse.ArgumentParser(description="Validate and sync .env against .env.dist")
-    parser.add_argument("--sync", action="store_true", help="Synchronize .env with .env.dist (adds missing, removes extra)")
+    parser.add_argument("--sync", action="store_true", help="Synchronize .env with .env.dist (adds missing, preserves custom)")
     args = parser.parse_args()
 
     dist_file = '.env.dist'

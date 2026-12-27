@@ -304,10 +304,10 @@ validate: ## Validate .env against .env.dist keys
 ##@help sync
 ## Synchronizes your .env file with .env.dist.
 ## - Adds any newly introduced configuration variables from .env.dist.
-## - Removes obsolete variables from .env that no longer exist in .env.dist.
-## - Preserves all your custom values.
+## - Deletes nothing: variables not in .env.dist (custom) are preserved,
+##   appended at the end.
 .PHONY: sync
-sync: ## Synchronize .env with .env.dist (Add missing, remove extras)
+sync: ## Synchronize .env with .env.dist (add missing, keep custom)
 	@$(PYTHON) scripts/validate-env.py --sync
 
 ##@ Core Lifecycle
