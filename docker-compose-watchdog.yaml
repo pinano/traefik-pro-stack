@@ -20,6 +20,9 @@ services:
     volumes:
       - ./config/traefik/acme.json:/acme.json:ro
       - ./config/traefik/dynamic-config:/traefik-dynamic-config:ro
+      # Shared Telegram helper sourced by every check script (single-file bind
+      # mount like the checks themselves — recreated on 'make start').
+      - ./config/watchdog/lib-telegram.sh:/lib-telegram.sh:ro
       - ./config/watchdog/check-certs.sh:/check-certs.sh:ro
       - ./config/watchdog/check-dns.sh:/check-dns.sh:ro
       - ./config/watchdog/check-crowdsec.sh:/check-crowdsec.sh:ro
@@ -57,6 +60,9 @@ services:
       # at most once per cooldown period. Set 0 to disable auto-restart.
       - WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD=${WATCHDOG_TRAEFIK_UNHEALTHY_THRESHOLD:-3}
       - WATCHDOG_TRAEFIK_RESTART_COOLDOWN=${WATCHDOG_TRAEFIK_RESTART_COOLDOWN:-3600}
+      # true = delegate root-disk & host-RAM alerting to an external monitor
+      # (e.g. Zabbix): check-system.sh skips disk_root and host_mem.
+      - WATCHDOG_SKIP_HOST_RESOURCES=${WATCHDOG_SKIP_HOST_RESOURCES:-false}
       - CROWDSEC_CONTAINER=crowdsec
       - DASHBOARD_SUBDOMAIN=${DASHBOARD_SUBDOMAIN}
       - CROWDSEC_ENABLE=${CROWDSEC_ENABLE:-true}

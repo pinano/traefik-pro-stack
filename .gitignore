@@ -85,3 +85,8 @@ __pycache__
 
 # Editor swap files (vim: .env.swp etc. — may transiently hold secrets)
 *.swp
+
+# Generated at boot from rules-host-resources.yaml.dist (setup-grafana-alerting.sh):
+# the Host Resources alert group, provisioned paused or active per host via
+# GRAFANA_PAUSE_HOST_RESOURCES.
+config/grafana/provisioning/alerting/rules-host-resources.yaml

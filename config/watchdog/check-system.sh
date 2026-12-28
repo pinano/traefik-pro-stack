@@ -5,8 +5,6 @@
 # Sends Telegram alerts on warnings/failures.
 
 # Configuration
-TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}"
-TELEGRAM_RECIPIENT_ID="${WATCHDOG_TELEGRAM_RECIPIENT_ID}"
 PROJECT_NAME="${PROJECT_NAME:-stack}"
 REDIS_PASSWORD="${REDIS_PASSWORD}"
 SERVER_DOMAIN="${SERVER_DOMAIN}"
@@ -33,25 +31,12 @@ if [ ! -f "/tmp/system_check_settled" ]; then
 fi
 
 # Guard: if Telegram credentials are not configured, degrade gracefully
-if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_RECIPIENT_ID" ]; then
+if [ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${WATCHDOG_TELEGRAM_RECIPIENT_ID:-}" ]; then
     echo "⚠️  Warning: Telegram credentials not configured — alerts will be logged locally only."
-    send_telegram() { echo "[TELEGRAM DISABLED] $1"; }
-else
-    send_telegram() {
-        MSG="$1"
-        TEXT=$(printf '%s' "🖥️ <b>WATCHDOG - System Alert</b>
-🌐 <b>${SERVER_DOMAIN}</b>
-
-${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        # Hard timeout + logged failures: a dropped alert must not be silent.
-        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
-            -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
-        fi
-    }
 fi
+# Shared Telegram helper (host-b visual contract): short_host, escape_html,
+# tg_event/tg_resolved and tg_send with safe truncation + plain-text fallback.
+. /lib-telegram.sh
 
 # --- Alert dedup ---------------------------------------------------------------
 # Persistent conditions must not page every cycle. Each condition has a state
@@ -62,7 +47,7 @@ ALERT_STATE_DIR="/tmp/watchdog_alert_state"
 ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
 
 alert_key() {
-    KEY="$1"; MSG="$2"
+    KEY="$1"; EMOJI="$2"; TITLE="$3"; BODY="$4"; ACTION="${5:-}"
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
@@ -73,7 +58,7 @@ alert_key() {
             return
         fi
     fi
-    send_telegram "$MSG"
+    tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"
     mkdir -p "$ALERT_STATE_DIR"
     echo "$(date +%s)" > "$STATE_FILE"
 }
@@ -83,14 +68,16 @@ clear_key() {
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         rm -f "$STATE_FILE"
-        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+        tg_resolved "System" "$KEY"
     fi
 }
 
 # Verify docker socket is available
 if [ ! -S /var/run/docker.sock ]; then
     printf '%b\n' "${RED}❌ Error: Docker socket not available.${NC}"
-    alert_key "docker_socket" "Docker socket is not available inside the watchdog container!%0A👉 <b>Action Required:</b> Verify that <code>/var/run/docker.sock</code> is correctly mounted in the watchdog service volume configuration."
+    alert_key "docker_socket" "🔴" "System: docker socket unavailable" \
+        "Docker socket is not available inside the watchdog container" \
+        "Verify that <code>/var/run/docker.sock</code> is correctly mounted in the watchdog service volume configuration."
     exit 1
 fi
 
@@ -136,7 +123,10 @@ DOCKER_EXIT=$?
 
 if [ $DOCKER_EXIT -ne 0 ]; then
     printf '%b\n' "${RED}❌ Error: Docker API connection failed permanently after retries.${NC}"
-    alert_key "docker_api" "Docker API connection failed permanently!%0A%0AError output:%0A<pre>$(echo "$DOCKER_OUT" | head -n 5 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</pre>%0A👉 <b>Action Required:</b> Access the host to inspect if the Docker service is running or if there is a permission issue."
+    alert_key "docker_api" "🔴" "System: docker API failed" \
+        "Docker API connection failed permanently. Error output:
+<pre>$(escape_html "$(echo "$DOCKER_OUT" | head -n 5)")</pre>" \
+        "Access the host to inspect if the Docker service is running or if there is a permission issue."
     exit 1
 fi
 
@@ -170,14 +160,16 @@ else
         # 1a. Check Running Status
         if [ "$c_status" != "running" ]; then
             printf '%b\n' "${RED}❌ Container $c_name ($c_service) is NOT running! Status: $c_status${NC}"
-            alert_key "container_down:$c_name" "• <b>Container Down</b>: <code>${c_name}</code> (service <code>${c_service}</code>) is <b>${c_status}</b>!"
+            alert_key "container_down:$c_name" "🔴" "System: container down" \
+                "<code>$(escape_html "${c_name}")</code> (service <code>$(escape_html "${c_service}")</code>) is <b>$(escape_html "${c_status}")</b>"
             ERRORS=$((ERRORS + 1))
         else
             clear_key "container_down:$c_name"
             # 1b. Check Health Status
             if [ "$c_health" = "unhealthy" ]; then
                 printf '%b\n' "${RED}❌ Container $c_name ($c_service) is UNHEALTHY!${NC}"
-                alert_key "unhealthy:$c_name" "• <b>Container Unhealthy</b>: <code>${c_name}</code> is <b>unhealthy</b>!"
+                alert_key "unhealthy:$c_name" "🔴" "System: container unhealthy" \
+                    "<code>$(escape_html "${c_name}")</code> is <b>unhealthy</b>"
                 ERRORS=$((ERRORS + 1))
             else
                 clear_key "unhealthy:$c_name"
@@ -201,7 +193,8 @@ else
                 if [ "$c_restarts" -gt "$cached_restarts" ]; then
                     diff=$((c_restarts - cached_restarts))
                     printf '%b\n' "${YELLOW}⚠️ Container $c_name restarted $diff times since last check! Total restarts: $c_restarts${NC}"
-                    alert_key "restarted:$c_name" "• <b>Container Restarted</b>: <code>${c_name}</code> restarted <b>${diff}</b> times! (Total: ${c_restarts})"
+                    alert_key "restarted:$c_name" "🟠" "System: container restarted" \
+                        "<code>$(escape_html "${c_name}")</code> restarted <b>${diff}</b> times (total: <b>${c_restarts}</b>)"
                     ERRORS=$((ERRORS + 1))
                 else
                     clear_key "restarted:$c_name"
@@ -210,7 +203,8 @@ else
                 # New container not previously seen with restarts
                 if [ "$c_restarts" -gt 0 ]; then
                     printf '%b\n' "${YELLOW}⚠️ Container $c_name has restarted $c_restarts times (newly tracked)${NC}"
-                    alert_key "restarted:$c_name" "• <b>Container Restarted</b>: <code>${c_name}</code> has <b>${c_restarts}</b> restarts!"
+                    alert_key "restarted:$c_name" "🟠" "System: container restarted" \
+                        "<code>$(escape_html "${c_name}")</code> has <b>${c_restarts}</b> restarts (newly tracked)"
                     ERRORS=$((ERRORS + 1))
                 fi
             fi
@@ -237,7 +231,8 @@ else
     PING_RES=$(docker_retry docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" -e VALKEYCLI_AUTH="$REDIS_PASSWORD" "$REDIS_CONTAINER" sh -c 'CLI=$(command -v valkey-cli || command -v redis-cli || echo redis-cli); $CLI ping 2>/dev/null' 2>/dev/null | tr -d '\r')
     if [ "$PING_RES" != "PONG" ]; then
         printf '%b\n' "${RED}❌ Redis is not responding to PING! Response: $PING_RES${NC}"
-        alert_key "redis_ping" "• <b>Redis Unresponsive</b>: Redis container is running but PING returned <code>${PING_RES:-empty}</code>!"
+        alert_key "redis_ping" "🔴" "System: redis unresponsive" \
+            "Redis container is running but PING returned <code>$(escape_html "${PING_RES:-empty}")</code>"
         ERRORS=$((ERRORS + 1))
     else
         clear_key "redis_ping"
@@ -257,7 +252,8 @@ else
                 
                 if [ $mem_pct -gt 90 ]; then
                     printf '%b\n' "${RED}❌ Redis memory usage is critical: $used_human / $max_human ($mem_pct%)${NC}"
-                    alert_key "redis_mem" "• <b>Redis OOM Warning</b>: Redis memory at <b>${mem_pct}%</b> (${used_human} / ${max_human})!"
+                    alert_key "redis_mem" "🟠" "System: redis memory high" \
+                        "Redis memory at <b>${mem_pct}%</b> (<code>${used_human} / ${max_human}</code>) — OOM risk"
                     ERRORS=$((ERRORS + 1))
                 else
                     clear_key "redis_mem"
@@ -278,6 +274,12 @@ fi
 # ==========================================
 echo "📋 Checking host system resources..."
 
+# Root-disk and host-RAM alerting can be delegated to an external monitor
+# (e.g. Zabbix on the same host) via WATCHDOG_SKIP_HOST_RESOURCES=true —
+# "one symptom, one owner". Stack-level checks (project disk, Redis, container
+# memory, container health) always stay active here.
+SKIP_HOST_RESOURCES="${WATCHDOG_SKIP_HOST_RESOURCES:-false}"
+
 # 3a. Disk Space Check
 DISK_PCT=$(df -h / | tail -n 1 | awk '{print $5}' | tr -d '% ')
 PROJECT_DISK_PCT=$(df -h /stack-config | tail -n 1 | awk '{print $5}' | tr -d '% ')
@@ -285,9 +287,14 @@ PROJECT_DISK_PCT=$(df -h /stack-config | tail -n 1 | awk '{print $5}' | tr -d '%
 case "$DISK_PCT" in ''|*[!0-9]*) DISK_PCT=0;; esac
 case "$PROJECT_DISK_PCT" in ''|*[!0-9]*) PROJECT_DISK_PCT=0;; esac
 
-if [ "$DISK_PCT" -gt "$DISK_WARNING_THRESHOLD" ]; then
+if [ "$SKIP_HOST_RESOURCES" = "true" ]; then
+    # Delegated: drop any stale dedup state silently, send nothing.
+    rm -f "$ALERT_STATE_DIR/disk_root"
+    echo "🔇 Root-disk check delegated to an external monitor."
+elif [ "$DISK_PCT" -gt "$DISK_WARNING_THRESHOLD" ]; then
     printf '%b\n' "${RED}❌ Disk space is running low on root (/): ${DISK_PCT}%${NC}"
-    alert_key "disk_root" "• <b>Disk Space Critical</b>: Root partition (/) is at <b>${DISK_PCT}%</b> usage!"
+    alert_key "disk_root" "🟠" "System: root disk high" \
+        "Root partition (/) is at <b>${DISK_PCT}%</b> usage (threshold: ${DISK_WARNING_THRESHOLD}%)"
     ERRORS=$((ERRORS + 1))
 else
     clear_key "disk_root"
@@ -296,7 +303,8 @@ fi
 
 if [ "$PROJECT_DISK_PCT" -gt "$DISK_WARNING_THRESHOLD" ] && [ "$PROJECT_DISK_PCT" != "$DISK_PCT" ]; then
     printf '%b\n' "${RED}❌ Disk space is running low on project partition: ${PROJECT_DISK_PCT}%${NC}"
-    alert_key "disk_project" "• <b>Disk Space Critical</b>: Project directory partition is at <b>${PROJECT_DISK_PCT}%</b> usage!"
+    alert_key "disk_project" "🟠" "System: project disk high" \
+        "Project directory partition is at <b>${PROJECT_DISK_PCT}%</b> usage (threshold: ${DISK_WARNING_THRESHOLD}%)"
     ERRORS=$((ERRORS + 1))
 elif [ "$PROJECT_DISK_PCT" != "$DISK_PCT" ]; then
     clear_key "disk_project"
@@ -304,21 +312,27 @@ elif [ "$PROJECT_DISK_PCT" != "$DISK_PCT" ]; then
 fi
 
 # 3b. Host Memory Check
-TOTAL_MEM=$(free -m | grep Mem | awk '{print $2}')
-AVAILABLE_MEM=$(free -m | grep Mem | awk '{print $7}')
-
-if [ -n "$TOTAL_MEM" ] && [ -n "$AVAILABLE_MEM" ] && [ "$TOTAL_MEM" -gt 0 ]; then
-    USED_PCT=$(( (TOTAL_MEM - AVAILABLE_MEM) * 100 / TOTAL_MEM ))
-    if [ "$USED_PCT" -gt "$HOST_MEM_WARNING_THRESHOLD" ]; then
-        printf '%b\n' "${RED}❌ Host memory is critical: ${USED_PCT}% usage (${AVAILABLE_MEM}MB available of ${TOTAL_MEM}MB)${NC}"
-        alert_key "host_mem" "• <b>Host Memory Critical</b>: Using <b>${USED_PCT}%</b> of total ${TOTAL_MEM}MB memory! (available: ${AVAILABLE_MEM}MB)"
-        ERRORS=$((ERRORS + 1))
-    else
-        clear_key "host_mem"
-        printf '%b\n' "${GREEN}✅ Host memory: ${USED_PCT}% usage (${AVAILABLE_MEM}MB available of ${TOTAL_MEM}MB)${NC}"
-    fi
+if [ "$SKIP_HOST_RESOURCES" = "true" ]; then
+    # Delegated to an external monitor — drop any stale dedup state silently.
+    rm -f "$ALERT_STATE_DIR/host_mem"
 else
-    printf '%b\n' "${YELLOW}⚠️ Could not parse host memory info.${NC}"
+    TOTAL_MEM=$(free -m | grep Mem | awk '{print $2}')
+    AVAILABLE_MEM=$(free -m | grep Mem | awk '{print $7}')
+
+    if [ -n "$TOTAL_MEM" ] && [ -n "$AVAILABLE_MEM" ] && [ "$TOTAL_MEM" -gt 0 ]; then
+        USED_PCT=$(( (TOTAL_MEM - AVAILABLE_MEM) * 100 / TOTAL_MEM ))
+        if [ "$USED_PCT" -gt "$HOST_MEM_WARNING_THRESHOLD" ]; then
+            printf '%b\n' "${RED}❌ Host memory is critical: ${USED_PCT}% usage (${AVAILABLE_MEM}MB available of ${TOTAL_MEM}MB)${NC}"
+            alert_key "host_mem" "🟠" "System: host memory high" \
+                "Using <b>${USED_PCT}%</b> of total ${TOTAL_MEM}MB memory (available: ${AVAILABLE_MEM}MB, threshold: ${HOST_MEM_WARNING_THRESHOLD}%)"
+            ERRORS=$((ERRORS + 1))
+        else
+            clear_key "host_mem"
+            printf '%b\n' "${GREEN}✅ Host memory: ${USED_PCT}% usage (${AVAILABLE_MEM}MB available of ${TOTAL_MEM}MB)${NC}"
+        fi
+    else
+        printf '%b\n' "${YELLOW}⚠️ Could not parse host memory info.${NC}"
+    fi
 fi
 
 
@@ -340,7 +354,8 @@ if [ -n "$CONTAINER_IDS" ]; then
             val=$(echo "$perc" | cut -d. -f1 | tr -d '% ')
             if [ -n "$val" ] && [ "$val" -gt "$CONTAINER_MEM_WARNING_THRESHOLD" ]; then
                 printf '%b\n' "${RED}❌ Container $name is close to memory limit: $perc${NC}"
-                alert_key "ctmem:$name" "• <b>Container Memory Limit</b>: <code>${name}</code> is using <b>${perc}</b> of its memory limit!"
+                alert_key "ctmem:$name" "🟠" "System: container memory high" \
+                    "<code>$(escape_html "${name}")</code> is using <b>$(escape_html "${perc}")</b> of its memory limit"
                 ERRORS=$((ERRORS + 1))
             else
                 clear_key "ctmem:$name"

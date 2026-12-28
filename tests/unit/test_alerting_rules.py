@@ -4,13 +4,22 @@ import pytest
 import yaml
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-RULES_FILE = os.path.join(PROJECT_ROOT, 'config', 'grafana', 'provisioning', 'alerting', 'rules.yaml')
+ALERTING_DIR = os.path.join(PROJECT_ROOT, 'config', 'grafana', 'provisioning', 'alerting')
+RULES_FILE = os.path.join(ALERTING_DIR, 'rules.yaml')
+# The Host Resources group lives in a .dist template rendered at boot
+# (setup-grafana-alerting.sh); it must satisfy the same invariants.
+HOST_RESOURCES_DIST = os.path.join(ALERTING_DIR, 'rules-host-resources.yaml.dist')
 
 
 def _load_rules():
     with open(RULES_FILE) as f:
         doc = yaml.safe_load(f)
-    return [rule for group in doc['groups'] for rule in group['rules']]
+    with open(HOST_RESOURCES_DIST) as f:
+        doc_hr = yaml.safe_load(f)
+    return (
+        [rule for group in doc['groups'] for rule in group['rules']]
+        + [rule for group in doc_hr['groups'] for rule in group['rules']]
+    )
 
 
 def test_expr_datasource_models_are_complete():

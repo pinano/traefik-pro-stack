@@ -6,8 +6,6 @@
 # Sends Telegram alerts on errors.
 
 # Configuration
-TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}"
-TELEGRAM_RECIPIENT_ID="${WATCHDOG_TELEGRAM_RECIPIENT_ID}"
 SERVER_DOMAIN="${SERVER_DOMAIN}"
 WATCHDOG_TRAEFIK_CHECK_INTERVAL=${WATCHDOG_TRAEFIK_CHECK_INTERVAL:-300}
 
@@ -27,25 +25,12 @@ if [ ! -f "/tmp/traefik_check_settled" ]; then
 fi
 
 # Guard: if Telegram credentials are not configured, degrade gracefully
-if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_RECIPIENT_ID" ]; then
+if [ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${WATCHDOG_TELEGRAM_RECIPIENT_ID:-}" ]; then
     echo "⚠️  Warning: Telegram credentials not configured — alerts will be logged locally only."
-    send_telegram() { echo "[TELEGRAM DISABLED] $1"; }
-else
-    send_telegram() {
-        MSG="$1"
-        TEXT=$(printf '%s' "🔀 <b>WATCHDOG - Traefik Alert</b>
-🌐 <b>${SERVER_DOMAIN}</b>
-
-${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        # Hard timeout + logged failures: a dropped alert must not be silent.
-        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
-            -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
-        fi
-    }
 fi
+# Shared Telegram helper (host-b visual contract): short_host, escape_html,
+# tg_event/tg_resolved and tg_send with safe truncation + plain-text fallback.
+. /lib-telegram.sh
 
 # --- Alert dedup (same policy as check-system.sh) -----------------------------
 # First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
@@ -54,7 +39,7 @@ ALERT_STATE_DIR="/tmp/watchdog_alert_state"
 ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
 
 alert_key() {
-    KEY="$1"; MSG="$2"
+    KEY="$1"; EMOJI="$2"; TITLE="$3"; BODY="$4"; ACTION="${5:-}"
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
@@ -65,7 +50,7 @@ alert_key() {
             return
         fi
     fi
-    send_telegram "$MSG"
+    tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"
     mkdir -p "$ALERT_STATE_DIR"
     echo "$(date +%s)" > "$STATE_FILE"
 }
@@ -75,7 +60,7 @@ clear_key() {
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         rm -f "$STATE_FILE"
-        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+        tg_resolved "Traefik" "$KEY"
     fi
 }
 
@@ -108,7 +93,7 @@ else
         # Notify recovery once after an automatic restart did its job
         if [ -f "$RECOVERED_FILE" ]; then
             rm -f "$RECOVERED_FILE"
-            send_telegram "✅ Traefik has <b>recovered</b> after the automatic restart. All is in order."
+            tg_event "🟢" "Resolved: Traefik" "Service has <b>recovered</b> after the automatic restart. All is in order."
         fi
     else
         PREV_COUNT=$(cat "$COUNT_FILE" 2>/dev/null)
@@ -128,10 +113,13 @@ else
                 # A new restart opens a new episode: re-arm the escalation so a
                 # failure after THIS attempt pages again.
                 rm -f "$ESCALATED_FILE"
-                send_telegram "🔄 Traefik was <b>unhealthy</b> for <b>$COUNT consecutive checks</b> — <b>automatic restart</b> executed. Watching for recovery..."
+                tg_event "🟡" "Traefik: automatic restart triggered" \
+                    "Traefik was <b>unhealthy</b> for <b>${COUNT}</b> consecutive checks — automatic restart executed. Watching for recovery..."
             elif [ ! -f "$ESCALATED_FILE" ]; then
                 touch "$ESCALATED_FILE"
-                send_telegram "🚨 Traefik was automatically restarted less than 1h ago and is <b>still unhealthy</b>. 👉 <b>Manual intervention required</b>: check the traefik container's <code>docker logs</code>."
+                tg_event "🔴" "Traefik: still unhealthy after restart" \
+                    "Traefik was automatically restarted less than 1h ago and is <b>still unhealthy</b>" \
+                    "<b>Manual intervention required</b>: check the traefik container's <code>docker logs</code>."
             fi
         elif [ "$UNHEALTHY_THRESHOLD" -gt 0 ]; then
             echo "⏳ Traefik unhealthy ($COUNT/$UNHEALTHY_THRESHOLD checks) — waiting before restarting."
@@ -165,7 +153,9 @@ done
 
 if [ -z "$RAWDATA" ] || ! echo "$RAWDATA" | jq empty 2>/dev/null; then
     printf '%b\n' "${RED}❌ Error: Could not retrieve valid configuration from Traefik API after $MAX_RETRIES attempts.${NC}"
-    alert_key "api_unreachable" "Could not retrieve valid configuration from Traefik API!%0A👉 <b>Action Required:</b> Check if Traefik is running and has the API enabled on port 8080."
+    alert_key "api_unreachable" "🔴" "Traefik: API unreachable" \
+        "Could not retrieve valid configuration from the Traefik API after ${MAX_RETRIES} attempts" \
+        "Check if Traefik is running and has the API enabled on port 8080."
     exit 1
 fi
 
@@ -195,14 +185,14 @@ fi
 if [ "$ERROR_COUNT" -gt 0 ] && [ -n "$ERRORS" ]; then
     printf '%b\n' "${RED}❌ Found $ERROR_COUNT misconfigured component(s) in Traefik!${NC}"
     echo "$ERRORS"
-    
+
     # Errors are already escaped inside jq to preserve our bold formatting tags.
     SAFE_ERRORS="$ERRORS"
-    
-    # Convert newline characters to %0A for URL encoding compatibility with send_telegram.
-    ENCODED_ERRORS=$(echo "$SAFE_ERRORS" | awk '{printf "%s%%0A", $0}')
-    
-    alert_key "router_errors" "Traefik check detected <b>${ERROR_COUNT}</b> component(s) in error state:%0A%0A${ENCODED_ERRORS}%0A👉 <b>Action Required:</b> Inspect the Traefik dashboard or check container logs."
+
+    alert_key "router_errors" "🔴" "Traefik: router errors" \
+        "Detected <b>${ERROR_COUNT}</b> component(s) in error state:
+${SAFE_ERRORS}" \
+        "Inspect the Traefik dashboard or check container logs."
     exit 1
 else
     clear_key "api_unreachable"

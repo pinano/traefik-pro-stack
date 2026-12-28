@@ -1,0 +1,113 @@
+"""Fase 4 — Telegram unification (host-b visual contract) invariants.
+
+Every alert this stack sends to Telegram must follow the shared contract:
+3-block structure with a severity emoji, an origin label ([Watchdog-Stack] /
+[Grafana]), HTML parse mode, disabled web preview, safe truncation and a
+single plain-text fallback when Telegram rejects the HTML.
+"""
+
+import os
+import re
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+WATCHDOG_DIR = os.path.join(PROJECT_ROOT, 'config', 'watchdog')
+CHECK_SCRIPTS = ['check-certs.sh', 'check-crowdsec.sh', 'check-dns.sh', 'check-system.sh', 'check-traefik.sh']
+
+
+def _read(*parts):
+    path = os.path.join(PROJECT_ROOT, *parts)
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def test_lib_telegram_is_sourced_by_every_check():
+    lib = _read('config', 'watchdog', 'lib-telegram.sh')
+    assert 'short_host()' in lib
+    assert 'escape_html()' in lib
+    assert 'tg_truncate()' in lib
+    assert 'tg_send()' in lib
+    assert 'tg_event()' in lib
+    assert 'tg_resolved()' in lib
+
+    for script in CHECK_SCRIPTS:
+        content = _read('config', 'watchdog', script)
+        assert '. /lib-telegram.sh' in content, f'{script} must source the shared Telegram helper'
+
+
+def test_no_check_script_sends_telegram_directly():
+    """All sends go through the lib: one place owns flags, truncation, fallback."""
+    for script in CHECK_SCRIPTS:
+        content = _read('config', 'watchdog', script)
+        assert 'sendMessage' not in content, f'{script} must not call sendMessage directly'
+        assert 'api.telegram.org' not in content, f'{script} must not talk to Telegram directly'
+        assert 'send_telegram' not in content, f'{script} must not define or use the old send_telegram'
+
+
+def test_unescaped_dynamic_vars_fixed():
+    """Bug fixes from the spec: $ROUTER_ERR and $ADD_OUTPUT must be escaped."""
+    certs = _read('config', 'watchdog', 'check-certs.sh')
+    assert 'escape_html "$ROUTER_ERR"' in certs, '$ROUTER_ERR must be HTML-escaped'
+    crowdsec = _read('config', 'watchdog', 'check-crowdsec.sh')
+    assert 'escape_html "$ADD_OUTPUT"' in crowdsec, '$ADD_OUTPUT must be HTML-escaped'
+
+
+def test_clear_key_uses_green_resolved_header():
+    """Recoveries carry their own green header, never the alert header."""
+    for script in CHECK_SCRIPTS:
+        content = _read('config', 'watchdog', script)
+        assert 'tg_resolved' in content, f'{script}: clear_key must emit the 🟢 resolved event'
+        assert 'is back to normal' not in content or 'tg_resolved' in content
+
+
+def test_lib_sends_html_with_preview_disabled_and_fallback():
+    lib = _read('config', 'watchdog', 'lib-telegram.sh')
+    assert 'parse_mode: "HTML"' in lib
+    assert 'disable_web_page_preview: true' in lib
+    # Safe truncation + marker
+    assert '3900' in lib
+    assert '… (truncated)' in lib
+    # Single plain-text fallback on Telegram 400 parse-entity errors
+    assert "can't parse entities" in lib
+    assert "can't find end of" in lib
+    assert "sed 's/<[^>]*>//g'" in lib
+    # The fallback request must be the plain payload: chat_id + text only
+    assert "'{chat_id: $chat_id, text: $text}'" in lib, \
+        'the plain-text fallback must omit parse_mode'
+
+
+def test_lib_host_short_strips_known_suffixes():
+    lib = _read('config', 'watchdog', 'lib-telegram.sh')
+    for suffix in ('.host-b.com', '.host-c.es', '.host-a.com'):
+        assert suffix in lib, f'short_host must strip {suffix}'
+
+
+def test_grafana_contact_point_template_is_unified():
+    setup = _read('scripts', 'setup-grafana-alerting.sh')
+    assert '[Grafana]</b>' in setup
+    assert 'trimSuffix ".host-b.com"' in setup
+    assert 'trimSuffix ".host-c.es"' in setup
+    assert 'trimSuffix ".host-a.com"' in setup
+    assert '| html' in setup, 'dynamic fields must go through the html filter'
+    assert '"disable_web_page_preview": True' in setup
+    assert '"parse_mode":               "HTML"' in setup
+    assert '"disableResolveMessage": False' in setup
+
+
+def test_grafana_test_alert_payload_matches_contract():
+    mk = _read('scripts', 'make', 'grafana.mk')
+    assert 'disable_web_page_preview' in mk
+    assert '🔵 <b>[Grafana]<\\/b>' in mk, 'the test payload must follow the [Grafana] contract'
+
+
+def test_host_resources_group_is_pausable():
+    """GRAFANA_PAUSE_HOST_RESOURCES renders the .dist into a paused group."""
+    setup = _read('scripts', 'setup-grafana-alerting.sh')
+    assert 'GRAFANA_PAUSE_HOST_RESOURCES' in setup
+    assert 'rules-host-resources.yaml.dist' in setup
+    dist = _read('config', 'grafana', 'provisioning', 'alerting', 'rules-host-resources.yaml.dist')
+    assert dist.count('isPaused: false') == 5, 'the 5 Host Resources rules default to active'
+    # The render flips every isPaused value
+    rendered = re.sub(r'^        isPaused: false$', '        isPaused: true', dist, flags=re.M)
+    assert rendered.count('isPaused: true') == 5
+    gitignore = _read('.gitignore')
+    assert 'rules-host-resources.yaml' in gitignore, 'the rendered file must never be versioned'

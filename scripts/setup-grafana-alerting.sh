@@ -33,6 +33,23 @@ success() { :; }
 warn()    { echo "      ⚠️  $*"; }
 skip()    { echo "      ✔ $*"; exit 0; }
 
+# ─── Provision the Host Resources alert group (Zabbix overlap) ───────────────
+# The group is a generated file, rendered from the .dist at every boot with
+# the pause state decided per host: GRAFANA_PAUSE_HOST_RESOURCES=true
+# provisions it paused ("one symptom, one owner" — an external monitor such as
+# Zabbix already owns CPU/RAM/root-disk there); the default false keeps the
+# rules active for standalone hosts without an external monitor.
+ALERTING_DIR="config/grafana/provisioning/alerting"
+HOST_RESOURCES_RENDERED="${ALERTING_DIR}/rules-host-resources.yaml"
+if [[ "${GRAFANA_PAUSE_HOST_RESOURCES:-false}" == "true" ]]; then
+    sed 's/^        isPaused: false$/        isPaused: true/' "${ALERTING_DIR}/rules-host-resources.yaml.dist" > "${HOST_RESOURCES_RENDERED}.tmp"
+    mv "${HOST_RESOURCES_RENDERED}.tmp" "${HOST_RESOURCES_RENDERED}"
+    echo "      🔇 Host Resources alert group provisioned PAUSED (GRAFANA_PAUSE_HOST_RESOURCES=true)."
+else
+    cp "${ALERTING_DIR}/rules-host-resources.yaml.dist" "${HOST_RESOURCES_RENDERED}.tmp"
+    mv "${HOST_RESOURCES_RENDERED}.tmp" "${HOST_RESOURCES_RENDERED}"
+fi
+
 
 # Run a curl command INSIDE the Grafana container (avoids DNS/TLS/Traefik issues)
 grafana_api() {
@@ -126,16 +143,26 @@ else
 fi
 
 # ─── Custom Telegram message template (Go text/template + HTML) ──────────────
-# We use jq --arg to pass the template as a safe JSON string, avoiding the
-# shell quoting hell caused by Go's {{ if eq .Status "firing" }} syntax.
+# Unified (host-b) visual contract, same 3-block structure as the watchdog:
+#   <EMOJI> [Grafana] <short_host> · <alertname>
+#   • description / summary
+#   • Severity · Service
+#   ↳ View Alert / Silence links
+# All dynamic fields go through the `html` filter; domain suffixes are trimmed
+# so alerts read 'host-d' instead of 'host-d.host-b.com'.
 read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
-{{ if eq .Status "firing" }}{{ if eq (index .Alerts 0).Labels.severity "warning" }}🟠 <b>GRAFANA - Warning: {{ (index .Alerts 0).Labels.alertname }}</b>{{ else }}🔴 <b>GRAFANA - Critical: {{ (index .Alerts 0).Labels.alertname }}</b>{{ end }}{{ else }}🟢 <b>GRAFANA - Resolved: {{ (index .Alerts 0).Labels.alertname }}</b>{{ end }}
-🌐 <b>{{ (index .Alerts 0).Labels.host }}</b>
-
-{{ range .Alerts }}• <b>{{ .Labels.alertname }}</b>: <i>{{ .Annotations.description }}</i>
-🚦 <b>Severity:</b> {{ .Labels.severity }}{{ if .Labels.service }} · 🖥 <b>Service:</b> {{ .Labels.service }}{{ end }}
-{{ if .GeneratorURL }}🔗 <a href="{{ .GeneratorURL }}">View Alert</a>{{ end }}{{ if .SilenceURL }}  ·  🔕 <a href="{{ .SilenceURL }}">Silence</a>{{ end }}
-{{ end }}
+{{- $first := index .Alerts 0 -}}
+{{- $host := $first.Labels.host | trimSuffix ".host-b.com" | trimSuffix ".host-c.es" | trimSuffix ".host-a.com" -}}
+{{- if eq .Status "firing" -}}
+  {{- if eq $first.Labels.severity "warning" }}🟠{{ else }}🔴{{ end }} <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>{{ $first.Labels.alertname | html }}</b>
+{{- else }}🟢 <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>Resolved: {{ $first.Labels.alertname | html }}</b>
+{{- end }}
+{{ range .Alerts }}• {{ if .Annotations.description }}{{ .Annotations.description | html }}{{ else }}{{ .Annotations.summary | html }}{{ end }}
+• Severity: {{ .Labels.severity | html }}{{ if .Labels.service }} · Service: <code>{{ .Labels.service | html }}</code>{{ end }}
+{{- if or .GeneratorURL .SilenceURL }}
+↳ {{ if .GeneratorURL }}<a href="{{ .GeneratorURL | html }}">View Alert</a>{{ end }}{{ if and .GeneratorURL .SilenceURL }} · {{ end }}{{ if .SilenceURL }}<a href="{{ .SilenceURL | html }}">Silence</a>{{ end }}
+{{- end }}
+{{ end -}}
 GOTEMPLATE
 
 # Build the JSON payload safely with python3, passing all values as environment
@@ -244,6 +271,13 @@ else
     else
         warn "Unexpected response: ${RESPONSE}"
     fi
+fi
+
+# ─── Re-load file-provisioned alerting rules ─────────────────────────────────
+# Picks up the rendered rules-host-resources.yaml (pause state included) without
+# waiting for the next Grafana restart. Non-fatal when unavailable.
+if ! grafana_api -X POST "http://localhost:3000/api/admin/provisioning/alerting/reload" > /dev/null 2>&1; then
+    warn "Could not trigger the alerting provisioning reload (rule pause changes apply on the next Grafana restart)."
 fi
 
 echo "      ✔ Grafana Alerting ready. Run 'make grafana-test-alert' to verify."

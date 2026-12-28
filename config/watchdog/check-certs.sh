@@ -3,8 +3,6 @@
 # Configuration
 ACME_FILE="/acme.json"
 WATCHDOG_CERT_DAYS_WARNING=${WATCHDOG_CERT_DAYS_WARNING:-10}
-TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}"
-TELEGRAM_RECIPIENT_ID="${WATCHDOG_TELEGRAM_RECIPIENT_ID}"
 
 # Guard: Skip check in local dev environment
 if [ "${TRAEFIK_ACME_ENV_TYPE:-}" = "local" ]; then
@@ -29,25 +27,12 @@ if [ ! -f "/tmp/certs_check_settled" ]; then
 fi
 
 # Guard: if Telegram credentials are not configured, degrade gracefully
-if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_RECIPIENT_ID" ]; then
+if [ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${WATCHDOG_TELEGRAM_RECIPIENT_ID:-}" ]; then
     echo "⚠️  Warning: Telegram credentials not configured — alerts will be logged locally only."
-    send_telegram() { echo "[TELEGRAM DISABLED] $1"; }
-else
-    send_telegram() {
-        MSG="$1"
-        TEXT=$(printf '%s' "⚠️ <b>WATCHDOG - SSL Alert</b>
-🌐 <b>${SERVER_DOMAIN}</b>
-
-${MSG}" | awk '{gsub(/%0A/, "\n"); print}')
-        # Hard timeout + logged failures: a dropped alert must not be silent.
-        if ! curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d chat_id="${TELEGRAM_RECIPIENT_ID}" \
-            -d parse_mode="HTML" \
-            --data-urlencode "text=${TEXT}" > /dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') - WARNING: Telegram alert send failed (curl exit $?)" >&2
-        fi
-    }
 fi
+# Shared Telegram helper (host-b visual contract): short_host, escape_html,
+# tg_event/tg_resolved and tg_send with safe truncation + plain-text fallback.
+. /lib-telegram.sh
 
 # --- Alert dedup (same policy as check-system.sh) -----------------------------
 # First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
@@ -56,7 +41,7 @@ ALERT_STATE_DIR="/tmp/watchdog_alert_state"
 ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
 
 alert_key() {
-    KEY="$1"; MSG="$2"
+    KEY="$1"; EMOJI="$2"; TITLE="$3"; BODY="$4"; ACTION="${5:-}"
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
@@ -67,7 +52,7 @@ alert_key() {
             return
         fi
     fi
-    send_telegram "$MSG"
+    tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"
     mkdir -p "$ALERT_STATE_DIR"
     echo "$(date +%s)" > "$STATE_FILE"
 }
@@ -77,7 +62,7 @@ clear_key() {
     STATE_FILE="$ALERT_STATE_DIR/$KEY"
     if [ -f "$STATE_FILE" ]; then
         rm -f "$STATE_FILE"
-        send_telegram "✅ <b>Resolved</b>: <code>$KEY</code> is back to normal."
+        tg_resolved "SSL" "$KEY"
     fi
 }
 
@@ -89,13 +74,17 @@ fi
 
 if [ ! -f "$ACME_FILE" ]; then
     echo "❌ Error: $ACME_FILE not found."
-    alert_key "acme_file" "ACME certificate file <code>$ACME_FILE</code> not found!%0A👉 <b>Action Required:</b> Verify that Traefik is running and the acme.json volume is correctly mapped."
+    alert_key "acme_file" "🔴" "SSL: acme.json error" \
+        "ACME certificate file <code>$(escape_html "$ACME_FILE")</code> not found" \
+        "Verify that Traefik is running and the acme.json volume is correctly mapped."
     exit 1
 fi
 
 if ! jq empty "$ACME_FILE" 2>/dev/null; then
     echo "❌ Error: $ACME_FILE contains invalid JSON."
-    alert_key "acme_file" "ACME certificate file <code>$ACME_FILE</code> contains invalid JSON!%0A👉 <b>Action Required:</b> Inspect the acme.json file to locate and repair corrupted data."
+    alert_key "acme_file" "🔴" "SSL: acme.json error" \
+        "ACME certificate file <code>$(escape_html "$ACME_FILE")</code> contains invalid JSON" \
+        "Inspect the acme.json file to locate and repair corrupted data."
     exit 1
 fi
 
@@ -267,7 +256,9 @@ while IFS= read -r CERT_B64; do
 
         # Send Telegram alert (deduplicated: the key includes the domain set so
         # one cert's OK path cannot clear another cert's alert state)
-        alert_key "cert_expiry:$DISPLAY_DOMAINS" "The certificate covering <b>${DISPLAY_DOMAINS}</b> <b>${EXPIRY_NOTE}</b> (warning threshold: ${WATCHDOG_CERT_DAYS_WARNING} days).%0AAutomatic renewal has failed or is delayed.%0A👉 <b>Action Required:</b> Review Traefik renewal process immediately."
+        alert_key "cert_expiry:$DISPLAY_DOMAINS" "🟠" "SSL: certificate expiring soon" \
+            "Domains: <code>$(escape_html "$DISPLAY_DOMAINS")</code> ($(escape_html "$EXPIRY_NOTE"), threshold: ${WATCHDOG_CERT_DAYS_WARNING}d)" \
+            "Review Traefik ACME renewal logs"
         ERRORS=$((ERRORS + 1))
     else
         clear_key "cert_expiry:$DISPLAY_DOMAINS"
@@ -309,18 +300,22 @@ for ED in $EXPECTED_DOMAINS; do
             elif echo "$ROUTER_ERR" | grep -qi "unauthorized"; then
                 REASON=" [<b>Cause:</b> DNS does not point to this server or port 80/443 closed]"
             elif [ -n "$ROUTER_ERR" ]; then
-                REASON=" [<b>Error:</b> ${ROUTER_ERR}]"
+                REASON=" [<b>Error:</b> $(escape_html "$ROUTER_ERR")]"
             fi
         fi
 
-        MISSING_DOMAINS="${MISSING_DOMAINS}• <b>${ED}</b>${REASON}%0A"
+        MISSING_DOMAINS="${MISSING_DOMAINS}• <b>$(escape_html "$ED")</b>${REASON}
+"
         MISSING_COUNT=$((MISSING_COUNT + 1))
         printf '%b\n' "${RED}[MISSING] Expected domain $ED has no certificate in acme.json!${REASON}${NC}"
     fi
 done
 
 if [ $MISSING_COUNT -gt 0 ]; then
-    alert_key "cert_missing" "Found <b>${MISSING_COUNT}</b> domain(s) <b>without SSL certificate</b> in acme.json:%0A%0A${MISSING_DOMAINS}%0ATraefik could not generate the certificate for these domains.%0A👉 <b>Required action:</b> Check the DNS records or the domain's CAA configuration."
+    alert_key "cert_missing" "🔴" "SSL: missing certificate(s)" \
+        "Found <b>${MISSING_COUNT}</b> domain(s) <b>without SSL certificate</b> in acme.json:
+${MISSING_DOMAINS}Traefik could not generate the certificate for these domains." \
+        "Check the DNS records or the domain's CAA configuration."
     ERRORS=$((ERRORS + MISSING_COUNT))
 else
     clear_key "cert_missing"
