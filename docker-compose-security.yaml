@@ -71,7 +71,7 @@ services:
   #  CROWDSEC POSTGRES DB
   # ===========================
   crowdsec-db:
-    image: postgres:19.0-alpine3.23
+    image: postgres:19.0-alpine3.25
     restart: unless-stopped
     profiles:
       - crowdsec
@@ -181,7 +181,7 @@ services:
   #  CROWDSEC WEB UI (Management interface for CrowdSec LAPI)
   # ===========================
   crowdsec-web-ui:
-    image: ghcr.io/theduffman85/crowdsec-web-ui:2026.12.11
+    image: ghcr.io/theduffman85/crowdsec-web-ui:2026.12.16
     restart: unless-stopped
     profiles:
       - crowdsec
