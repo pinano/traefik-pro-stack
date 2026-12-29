@@ -189,7 +189,7 @@ def test_webui_uses_non_deprecated_config_env():
     # every boot (verified against the image's config loader).
     for needed in ('CONFIG_SERVER_BASE_PATH=/crowdsec',
                    'CONFIG_UI_TIME_ZONE=${TZ:-UTC}',
-                   'CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}',
+                   'CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-false}',
                    'CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}',
                    'CONFIG_INSTANCE_LAPI_URL=http://crowdsec:8080',
                    'CONFIG_INSTANCE_LAPI_AUTH_TYPE=password',
@@ -205,15 +205,15 @@ def test_webui_uses_non_deprecated_config_env():
 
 def test_env_dist_documents_the_webui_auth_knob():
     dist = _read('.env.dist')
-    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED=true' in dist
+    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED=false' in dist
     assert 'wizard' in dist, 'the migrated-DB wizard behavior must be documented'
 
 
 def test_audit_m6_check_understands_the_parametrized_form():
     audit = _read('scripts', 'audit.sh')
-    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED' in audit  # the .env knob (compose default true)
+    assert 'CROWDSEC_WEB_UI_AUTH_ENABLED' in audit  # the .env knob (compose default false)
     assert "grep -E '^CROWDSEC_WEB_UI_AUTH_ENABLED=' .env" in audit, \
-        'M6 must read the effective .env value (CONFIG_AUTH_ENABLED defaults to true)'
+        'M6 must read the effective .env value (CONFIG_AUTH_ENABLED defaults to false)'
 
 
 # ---------------------------------------------------------------------------

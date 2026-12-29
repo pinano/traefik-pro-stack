@@ -193,13 +193,13 @@ services:
       # CROWDSEC_LOOKBACK_PERIOD) are deprecated upstream and must not return.
       - CONFIG_SERVER_BASE_PATH=/crowdsec
       - CONFIG_UI_TIME_ZONE=${TZ:-UTC}
-      # Own login on top of the edge middleware chain (defense in depth, audit
-      # M6). 'true' forces auth on NEW databases; a data dir migrated from an
-      # old unauthenticated version keeps its state — the first visit then
-      # shows the one-time administrator setup wizard (behind the dashboard
-      # SSO). Set CROWDSEC_WEB_UI_AUTH_ENABLED=false to rely solely on the
-      # dashboard SSO gate.
-      - CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}
+      # No own login: the dashboard SSO middleware chain in front of the
+      # /crowdsec router IS the authentication (fleet default, owner decision).
+      # Set CROWDSEC_WEB_UI_AUTH_ENABLED=true in .env to additionally require
+      # the UI's own credentials (defense in depth, original audit M6 fix); on
+      # migrated data dirs the first visit then shows the one-time
+      # administrator setup wizard (behind the dashboard SSO).
+      - CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-false}
       - CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}
       # LAPI machine user (re-registered by 06-boot.sh on every boot, so the
       # password below always matches). The value is resolved via {env: ...}

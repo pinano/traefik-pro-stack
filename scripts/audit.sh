@@ -106,18 +106,16 @@ case "$ANUBIS_MEM_LIMIT_UPPER" in
     "")               info "ANUBIS_MEM_LIMIT unset — compose default (256M) applies" ;;
     *)                ok "Anubis memory limit: ${ANUBIS_MEM_LIMIT} per instance" ;;
 esac
-# M6: crowdsec-web-ui must authenticate on its own (defense in depth).
-# The compose service passes CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-true}
-# to the app on every boot, so the .env knob (absent = enabled) is the
-# effective value. Upstream keeps migrated databases unauthenticated
-# regardless: the first visit shows the one-time administrator wizard (behind
-# the dashboard SSO gate).
+# M6: crowdsec-web-ui authentication. Fleet default is SSO-only (owner
+# decision 2026-12-29): the /crowdsec router carries the dashboard SSO chain,
+# so the UI's own login is off by default. The .env knob re-enables it
+# (defense in depth) where wanted — both are a valid posture.
 WEBUI_AUTH=$(grep -E '^CROWDSEC_WEB_UI_AUTH_ENABLED=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]')
 case "$WEBUI_AUTH" in
-    ""|true) ok "crowdsec-web-ui has its own auth enabled" ;;
-    false)   warn "crowdsec-web-ui runs with CROWDSEC_WEB_UI_AUTH_ENABLED=false — the UI relies solely on edge middleware (audit M6)." ;;
-    auto)    warn "crowdsec-web-ui runs with CROWDSEC_WEB_UI_AUTH_ENABLED=auto — on migrated databases the UI's own login stays off until the one-time administrator wizard runs (behind the dashboard SSO)." ;;
-    *)       warn "CROWDSEC_WEB_UI_AUTH_ENABLED='$WEBUI_AUTH' is not true/false/auto — check .env (audit M6)." ;;
+    ""|false) ok "crowdsec-web-ui behind the dashboard SSO only (no own login)" ;;
+    true)     ok "crowdsec-web-ui has its own auth enabled (defense in depth)" ;;
+    auto)     warn "crowdsec-web-ui runs with CROWDSEC_WEB_UI_AUTH_ENABLED=auto — on migrated databases the UI's own login stays off until the one-time administrator wizard runs (behind the dashboard SSO)." ;;
+    *)        warn "CROWDSEC_WEB_UI_AUTH_ENABLED='$WEBUI_AUTH' is not true/false/auto — check .env (audit M6)." ;;
 esac
 # M7: Prometheus must enforce remote-write auth server-side
 if [ -f config/prometheus/web-generated.yml ] && grep -q '\$2[aby]\$' config/prometheus/web-generated.yml 2>/dev/null; then
