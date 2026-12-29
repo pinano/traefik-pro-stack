@@ -191,6 +191,7 @@ def test_webui_uses_non_deprecated_config_env():
                    'CONFIG_UI_TIME_ZONE=${TZ:-UTC}',
                    'CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-false}',
                    'CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}',
+                   'CONFIG_STATISTICS_ENABLED=${CROWDSEC_WEB_UI_STATISTICS_ENABLED:-true}',
                    'CONFIG_INSTANCE_LAPI_URL=http://crowdsec:8080',
                    'CONFIG_INSTANCE_LAPI_AUTH_TYPE=password',
                    'CONFIG_INSTANCE_LAPI_AUTH_USERNAME=${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}',

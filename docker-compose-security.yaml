@@ -201,6 +201,14 @@ services:
       # administrator setup wizard (behind the dashboard SSO).
       - CONFIG_AUTH_ENABLED=${CROWDSEC_WEB_UI_AUTH_ENABLED:-false}
       - CONFIG_CROWDSEC_SYNC_LOOKBACK=${CROWDSEC_LOOKBACK_PERIOD:-7d}
+      # Long-term statistics (day-level rankings: top attacker IPs, ASNs,
+      # countries, scenarios). The aggregation job runs every hour with a 30s
+      # budget and works only on alerts already present in the UI's local
+      # cache; summaries survive alert purge, bounded by a 90-day retention
+      # (upstream defaults, tunable via CONFIG_STATISTICS_RETENTION_DAYS /
+      # _JOB_INTERVAL / _JOB_TIME_BUDGET). Set
+      # CROWDSEC_WEB_UI_STATISTICS_ENABLED=false in .env to opt out per host.
+      - CONFIG_STATISTICS_ENABLED=${CROWDSEC_WEB_UI_STATISTICS_ENABLED:-true}
       # LAPI machine user (re-registered by 06-boot.sh on every boot, so the
       # password below always matches). The value is resolved via {env: ...}
       # indirection — it is never written into the app-managed config.yaml.
