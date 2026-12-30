@@ -22,7 +22,7 @@ section() { echo ""; echo "═══════════════ $1 ═�
 if [ -f .env ]; then
     while IFS='=' read -r key val; do
         case "$key" in ''|\#*|'export ') ;; # skip comments/blank
-        *) export "$key=${val%\"}";;
+        *) val="${val#\"}"; val="${val%\"}"; export "$key=$val";;
         esac
     done < <(grep -v '^$' .env)
 fi
