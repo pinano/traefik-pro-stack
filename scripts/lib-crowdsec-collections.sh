@@ -11,7 +11,7 @@
 #
 # Every compose invocation that may (re)create the crowdsec container must
 # therefore see the SAME value acquis.yaml was generated with — not just the
-# shell running 'make start' (host-a incident 2026-12-30: a plain
+# shell running 'make start' (production incident 2026-12-30: a plain
 # 'docker compose up -d traefik watchdog dashboard' detected env drift against
 # a stale .env, recreated crowdsec without the AppSec collections and left it
 # crash-looping). 03-config-generator.sh persists the computed value to .env;

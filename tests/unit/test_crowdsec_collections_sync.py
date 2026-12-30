@@ -3,8 +3,8 @@
 The AppSec listener block in acquis.yaml requires the crowdsecurity/appsec-*
 collections in the container env. They used to be injected only via an
 ephemeral export in start.sh, so any plain 'docker compose up' reading .env
-alone recreated crowdsec without them and left it crash-looping (host-a
-2026-12-30). The fix persists the value to .env from 03-config-generator.sh
+alone recreated crowdsec without them and left it crash-looping (a production
+host, 2026-12-30). The fix persists the value to .env from 03-config-generator.sh
 via scripts/lib-crowdsec-collections.sh.
 """
 import json
@@ -131,7 +131,7 @@ def test_compose_config_matches_acquis_on_disk():
 
     requires_appsec = "appsec_configs:" in acquis.read_text(encoding="utf-8")
 
-    # Simulate a stale .env (pre-AppSec, like host-a's): if the coherence fix
+    # Simulate a stale .env (pre-AppSec): if the coherence fix
     # works, the persisted .env on a generated checkout still renders the
     # appsec collections because the generator keeps it in sync.
     env_value = ""

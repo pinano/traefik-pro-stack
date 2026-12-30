@@ -1,6 +1,6 @@
 # Tareas pendientes
 
-## [P0] Fuga de memoria/goroutines en recargas dinámicas de Traefik (host-a)
+## [P0] Fuga de memoria/goroutines en recargas dinámicas de Traefik (host de producción)
 
 **Incidente 2026-12-30**: 72 certs ACME caducaron a la vez (35 multi-SAN de 30 SANs,
 `TRAEFIK_TLS_BATCH_SIZE=30`) → ~540 recargas dinámicas en minutos → fuga de
@@ -11,25 +11,25 @@ incluso con cgroup de 16G). Ventana crítica siguiente: **2027-01-21**
 **Confirmado upstream** (familia #11119/#13235/#13618/#13704/#13584): los middlewares
 per-router no se cierran en recargas; v3.8.3 es la última 3.8.x — sin parche.
 
-**No reproducible en sintético** (host-g, harness `/tmp/opencode/traefik-leak/`):
+**No reproducible en sintético** (host canario, harness desechable):
 ni rateLimit × 1000, ni cadena completa × 1000, ni imagen compilada con plugin —
-la fuga requiere el entorno real de host-a (tráfico vivo durante recargas y/o escala real).
+la fuga requiere el entorno real del host afectado (tráfico vivo durante recargas y/o escala real).
 
 ### Pendiente
-- [ ] Canary en host-a con `routers-generated.yaml` real: `api.debug: true`, 3-5
+- [ ] Canary en el host afectado con `routers-generated.yaml` real: `api.debug: true`, 3-5
   recargas dinámicas, capturar `debug/pprof/goroutine?debug=1` y `/heap` para
   identificar la función exacta que fuga.
 
 #### Estado del estudio (2026-12-30)
 
-- **Fase A (offline) NEGATIVA en host-a** con la config real a escala completa
+- **Fase A (offline) NEGATIVA** con la config real a escala completa
   (54.129 líneas, ~2717 adjuntos de plugin por recarga verificados en logs):
   15 y 30 recargas sin tráfico → goroutines planas (35-39), RSS en meseta
-  (~350-390 MB, sin crecimiento). Artefactos en host-a:
+  (~350-390 MB, sin crecimiento). Artefactos en el host afectado:
   `data/leak-canary-20261230-220647` y `...-220755`. Conclusión: la recarga en
   frío a escala NO fuga — el multiplicador de middlewares por sí solo no
   reproduce el OOM.
-- **Fase C (tráfico) NEGATIVA en host-a**: 30 recargas × ~95 reqs concurrentes
+- **Fase C (tráfico) NEGATIVA**: 30 recargas × ~95 reqs concurrentes
   (3.034 peticiones, 4 workers) → goroutines planas (41-57, picos transitorios
   bajo la carrera, reposo ~41), RSS en meseta (~350-390 MB). Artefacto:
   `data/leak-canary-20261230-221602`. Matiz: el dominio elegido fue el primer
@@ -39,9 +39,9 @@ la fuga requiere el entorno real de host-a (tráfico vivo durante recargas y/o e
   dominio con cadena completa (selección por `crowdsec-check` adjunto) y el
   canario unido a las redes reales del stack (`traefik`, `crowdsec`, `anubis`):
   LAPI, Redis, AppSec, Anubis y error-pages vivos. Sin publicar más que
-  loopback; la clave bouncer solo consulta decisiones. Validado en host-g.
-  Pendiente de ejecutar en host-a.
-- **Fase C2 (live) NEGATIVA en host-a**: 30 recargas con ~96 reqs concurrentes
+  loopback; la clave bouncer solo consulta decisiones. Validado en el host canario.
+  Pendiente de ejecución.
+- **Fase C2 (live) NEGATIVA**: 30 recargas con ~96 reqs concurrentes
   cada una (3.096 peticiones) a través de la cadena completa y LÓGICA VIVA —
   LAPI, Redis, AppSec y Anubis reales (redes del stack adjuntas al canario),
   cero errores del plugin, dominio con `crowdsec-check` adjunto (el 302 es el
@@ -81,12 +81,12 @@ docker rm -f traefik-leak-canary   # limpieza
 
 - **Fase A (offline, este script)**: recargas dinámicas sin tráfico. Veredicto
   automático: ≥100 goroutines de delta = fuga confirmada; 20-99 = subir recargas.
-- **Fase B (ventana de mantenimiento, solo host-a)**: canario con tls-alpn-01
+- **Fase B (ventana de mantenimiento)**: canario con tls-alpn-01
   que posea 80/443 para reproducir la tormenta ACME real (requiere parada de prod).
 - **Fase C (tráfico vivo)**: config real + requests concurrentes durante las
   recargas (`ab`/`hey` contra un dominio con escudo).
 
-Lecciones ya incorporadas al script (verificadas en host-g 2026-12-30):
+Lecciones ya incorporadas al script (verificadas en el host canario 2026-12-30):
 1. Las recargas reales exigen cambiar el **YAML parseado**: editar solo comentarios
    no dispara `traefik_config_reloads_total` (el hash-check salta la aplicación).
    El script alterna un fichero-marcador diminuto con `mv` atómico.

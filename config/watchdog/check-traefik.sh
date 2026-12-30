@@ -93,8 +93,8 @@ else
     # --- Crash-loop detector (bypasses the 24h alert cooldown) -----------------
     # A container dying every ~75s (OOM, port-bind failure) is 'healthy' or
     # 'restarting' between deaths: the health-based path below and the 24h
-    # repeat cooldown both stay silent while the stack flaps (host-a incident
-    # 2026-12-30: 35+ OOM kills in 50 minutes, one single Telegram alert).
+    # repeat cooldown both stay silent while the stack flaps (production
+    # incident 2026-12-30: 35+ OOM kills in 50 minutes, one single Telegram alert).
     # RestartCount delta >= 3 within one cycle (5 min) pages immediately, with
     # its own short cooldown so an ongoing crash-loop still re-pages hourly.
     RC=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER_ID" 2>/dev/null)

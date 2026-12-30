@@ -95,7 +95,7 @@ def test_lapi_probe_auth_has_recovery_notice():
 def test_traefik_crash_loop_detector_bypasses_cooldown():
     """A flapping container (OOM crash-loop) must page immediately: it is
     'healthy' or 'restarting' between deaths, so the health path and the 24h
-    repeat cooldown both stay silent while the stack dies every ~75s (host-a
+    repeat cooldown both stay silent while the stack dies every ~75s (production,
     2026-12-30: 35+ OOM kills in 50 minutes, one single Telegram alert)."""
     traefik = _read('config', 'watchdog', 'check-traefik.sh')
     assert 'RestartCount' in traefik, 'the detector must track docker RestartCount'

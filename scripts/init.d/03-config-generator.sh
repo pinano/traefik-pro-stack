@@ -38,7 +38,7 @@ EOF
     # Compute the canonical COLLECTIONS value (append-only) and persist it to
     # .env: a plain 'docker compose up' reading .env alone must recreate
     # crowdsec with the same collections this acquis.yaml requires — an
-    # ephemeral export only covers the current make start shell (host-a
+    # ephemeral export only covers the current make start shell (production
     # incident 2026-12-30: env drift → crowdsec recreated without the AppSec
     # collections → fatal crash-loop).
     _ccl_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

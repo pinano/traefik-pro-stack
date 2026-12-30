@@ -2,7 +2,7 @@
 # =============================================================================
 # debug-traefik-leak-canary.sh — Leak-confirmation harness (P0-1)
 # =============================================================================
-# Reproduces the host-a OOM incident (2026-12-30) in an ISOLATED canary
+# Reproduces a production OOM incident (2026-12-30) in an ISOLATED canary
 # container using the host's REAL dynamic config:
 #   - runs the same Traefik image as production (compiled, embedded plugin)
 #   - no production ports touched: only 127.0.0.1:<METRICS_PORT> is exposed
