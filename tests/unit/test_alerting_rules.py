@@ -60,3 +60,29 @@ def test_condition_points_to_existing_ref():
             f"{rule.get('title')}: condition {rule.get('condition')!r} not in "
             f"data refIds {sorted(ref_ids)}"
         )
+
+
+def test_backend_5xx_spike_rule():
+    """The Backend5xxSpike rule must count absolute backend failures per site
+    from the Traefik access logs in Loki: the global HighErrorRate ratio is
+    diluted by aggregate traffic and misses single-domain bursts
+    (client-a.com 2026-12-30: 55x503 in 2 minutes, unnoticed)."""
+    with open(RULES_FILE) as f:
+        doc = yaml.safe_load(f)
+    rules = {r.get('title'): r for g in doc['groups'] for r in g['rules']}
+    rule = rules.get('Backend5xxSpike')
+    assert rule is not None, 'Backend5xxSpike rule missing from rules.yaml'
+
+    query = next(step for step in rule['data'] if step.get('refId') == 'A')
+    assert query['datasourceUid'] == 'loki', 'the rule must query Loki (access logs)'
+    expr = query['model']['expr']
+    assert 'status=~"502|503|504"' in expr, 'the query must match backend failures'
+    assert 'sum by (host)' in expr, 'the query must group by site (host label)'
+    assert '[5m]' in expr, 'the counting window must be 5 minutes'
+
+    condition = next(step for step in rule['data'] if step.get('datasourceUid') == '__expr__')
+    evaluator = condition['model']['conditions'][0]['evaluator']
+    assert evaluator['params'] == [20], 'the threshold must be 20 errors'
+
+    assert 'host' not in (rule.get('labels') or {}), \
+        "a rule-level 'host' label would override the query's per-site host label in notifications"

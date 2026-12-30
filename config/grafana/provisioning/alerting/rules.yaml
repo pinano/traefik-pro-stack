@@ -1,8 +1,10 @@
 apiVersion: 1
 
 # Grafana Managed Alert Rules
-# These rules are evaluated by Grafana directly against the Prometheus datasource.
-# They mirror the recording rules in config/prometheus/rules.yml.
+# These rules are evaluated by Grafana directly against the Prometheus
+# datasource (infrastructure/availability metrics) and against the Loki
+# datasource (Traefik access logs — Backend 5xx Spike).
+# Infrastructure rules mirror the recording rules in config/prometheus/rules.yml.
 #
 # IMPORTANT: relativeTimeRange is mandatory for all data queries (from/to in seconds).
 # Expression nodes (__expr__) also need it set to {from: 0, to: 0}.
@@ -622,4 +624,67 @@ groups:
           description: "More than 30% of traffic is being blocked (403/429) for 5 minutes. CrowdSec or rate limiting is heavily active."
         noDataState: OK
         execErrState: Alerting
+        isPaused: false
+
+  # ============================================
+  # BACKEND 5XX SPIKE (Loki — absolute count per domain)
+  # ============================================
+  # HighErrorRate above is a GLOBAL ratio: a burst confined to one domain is
+  # diluted by the aggregate traffic of every site on the host and never
+  # crosses the 5% threshold (client-a.com 2026-12-30: 55x503 in 2 minutes,
+  # unnoticed). This rule counts absolute backend failures (502/503/504)
+  # per site straight from the Traefik access logs in Loki — Alloy already
+  # promotes 'status' and 'host' to stream labels — so it is immune to that
+  # dilution.
+  #
+  # NOTE: no rule-level 'host' label here on purpose: the query series carry
+  # a 'host' label with the affected site, and a rule label with the same
+  # name would override it in notifications (rule labels win in Grafana).
+  # The machine is identifiable anyway — each host runs its own bot.
+  - orgId: 1
+    name: Backend 5xx Spike
+    folder: Stack Alerts
+    interval: 1m
+    rules:
+
+      - uid: alert-backend-5xx-spike
+        title: Backend5xxSpike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum by (host) (count_over_time({container=~".*traefik.*", log_type="access", status=~"502|503|504"}[5m]))'
+              instant: true
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: "__expr__"
+            model:
+              conditions:
+                - evaluator:
+                    params: [20]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              refId: C
+              type: classic_conditions
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "5xx burst from backend — {{ $labels.host }}"
+          description: "More than 20 backend errors (502/503/504) from {{ $labels.host }} in 5 minutes. The site behind Traefik is saturated or down."
+        noDataState: OK
+        execErrState: Error
         isPaused: false
