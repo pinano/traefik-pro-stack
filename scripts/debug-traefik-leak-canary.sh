@@ -13,12 +13,17 @@
 # Usage (from the repo root of the host under study):
 #   ./scripts/debug-traefik-leak-canary.sh [RELOADS] [MODE]
 #     RELOADS        number of dynamic reloads to force (default 5)
-#     MODE           offline | traffic (default offline)
+#     MODE           offline | traffic | live (default offline)
 #                    traffic publishes the canary websecure entrypoint on
 #                    127.0.0.1:<CANARY_HTTPS_PORT> (default 18443) and hammers
 #                    it with concurrent requests during the reload loop — the
 #                    request×reload race production has, without touching
 #                    ports 80/443. Requires curl on the host.
+#                    live = traffic + the canary joins the REAL stack networks
+#                    (traefik, crowdsec, anubis): LAPI, Redis, AppSec, Anubis
+#                    and error-pages are live. Read-only for the stack (the
+#                    bouncer key only queries decisions); nothing is published
+#                    beyond loopback.
 # Env overrides:
 #   CANARY_METRICS_PORT   host port for metrics/pprof (default 18080)
 #   CANARY_HTTPS_PORT     traffic-mode https port (default 18443)
@@ -38,8 +43,8 @@ OUT="./data/leak-canary-$(date +%Y%m%d-%H%M%S)"
 SRC_DYNAMIC="./config/traefik/dynamic-config"
 DYNAMIC_FILE="routers-generated.yaml"
 
-if [ "$MODE" != "offline" ] && [ "$MODE" != "traffic" ]; then
-    echo "   ❌ MODE must be 'offline' or 'traffic' (got: $MODE)."
+if [ "$MODE" != "offline" ] && [ "$MODE" != "traffic" ] && [ "$MODE" != "live" ]; then
+    echo "   ❌ MODE must be 'offline', 'traffic' or 'live' (got: $MODE)."
     exit 1
 fi
 
@@ -72,15 +77,35 @@ cp -R "$SRC_DYNAMIC" "$OUT/dynamic"
 HTTPS_PORT="${CANARY_HTTPS_PORT:-18443}"
 WORKERS="${CANARY_WORKERS:-4}"
 DOMAIN=""
-if [ "$MODE" = "traffic" ]; then
+TRAFFIC=0
+if [ "$MODE" != "offline" ]; then
+    TRAFFIC=1
     if ! command -v curl >/dev/null 2>&1; then
-        echo "   ❌ traffic mode needs curl on the host."
+        echo "   ❌ traffic/live modes need curl on the host."
         exit 1
     fi
-    DOMAIN=$(grep -o 'Host(`[^`]*`)' "$OUT/dynamic/$DYNAMIC_FILE" | head -n 1 |
-        sed 's/Host(`\(.*\)`)/\1/')
+    # Prefer a router carrying the full middleware chain (crowdsec-check
+    # attached): the first Host rule in the file may be a redirect-only
+    # router, which exercises a short chain and skews the probe.
+    DOMAIN=$(awk '
+        /^    [A-Za-z0-9_-]+: *$/ { havehost = 0; full = 0 }
+        !havehost && /Host\(`[^`]+`\)/ {
+            dom = $0
+            sub(/.*Host\(`/, "", dom)
+            sub(/`.*/, "", dom)
+            havehost = 1
+        }
+        /^        - crowdsec-check$/ { full = 1 }
+        havehost && full { print dom; exit }
+    ' "$OUT/dynamic/$DYNAMIC_FILE")
     if [ -z "$DOMAIN" ]; then
-        echo "   ❌ traffic mode: no Host rule found in $DYNAMIC_FILE."
+        DOMAIN=$(grep -o 'Host(`[^`]*`)' "$OUT/dynamic/$DYNAMIC_FILE" | head -n 1 |
+            sed 's/Host(`\(.*\)`)/\1/')
+        [ -n "$DOMAIN" ] &&
+            echo "   ⚠️ no full-chain router found — falling back to first Host rule: $DOMAIN"
+    fi
+    if [ -z "$DOMAIN" ]; then
+        echo "   ❌ no Host rule found in $DYNAMIC_FILE."
         exit 1
     fi
     # The canary must never contact Let's Encrypt: drop certResolver references
@@ -90,6 +115,25 @@ if [ "$MODE" = "traffic" ]; then
     sed '/^[[:space:]]*certResolver: le$/d' "$OUT/dynamic/$DYNAMIC_FILE" \
         > "$OUT/dynamic/.routers.tmp"
     mv "$OUT/dynamic/.routers.tmp" "$OUT/dynamic/$DYNAMIC_FILE"
+fi
+
+# --- Live-stack networks (live mode) ----------------------------------------
+NET_PRIMARY=""
+NET_EXTRA=""
+if [ "$MODE" = "live" ]; then
+    for net in traefik crowdsec anubis; do
+        if docker network inspect "$net" >/dev/null 2>&1; then
+            if [ -z "$NET_PRIMARY" ]; then
+                NET_PRIMARY="$net"
+            else
+                NET_EXTRA="$NET_EXTRA $net"
+            fi
+        elif [ "$net" != "anubis" ]; then
+            echo "   ❌ live mode needs the '$net' network (is the stack up?)."
+            exit 1
+        fi
+    done
+    echo "   🔌 live: canary joins the real stack networks (LAPI/Redis/AppSec/Anubis live; bouncer key is read-only)."
 fi
 
 # --- Canary static config: real scale, isolated, pprof on -------------------
@@ -123,16 +167,26 @@ if [ -f ./config/traefik/captcha.html ]; then
 fi
 
 PORTS="-p 127.0.0.1:$METRICS_PORT:8080"
-if [ "$MODE" = "traffic" ]; then
+if [ "$TRAFFIC" -eq 1 ]; then
     PORTS="$PORTS -p 127.0.0.1:$HTTPS_PORT:8443"
+fi
+
+NETFLAG=""
+if [ -n "$NET_PRIMARY" ]; then
+    NETFLAG="--network $NET_PRIMARY"
 fi
 
 docker run -d --name "$CONTAINER" \
     -v "$OUT/traefik.yaml:/etc/traefik/traefik.yaml:ro" \
     -v "$OUT/dynamic:/dynamic" \
     $CAPTCHA_MOUNT \
+    $NETFLAG \
     $PORTS \
     "$IMAGE" >/dev/null || { echo "   ❌ could not start the canary container."; exit 1; }
+
+for net in $NET_EXTRA; do
+    docker network connect "$net" "$CONTAINER" >/dev/null
+done
 
 # --- Wait for readiness -----------------------------------------------------
 READY=0
@@ -172,7 +226,7 @@ total_reqs() {
     echo "$sum"
 }
 REQ_BEFORE=0
-if [ "$MODE" = "traffic" ]; then
+if [ "$TRAFFIC" -eq 1 ]; then
     : > "$FLAG"
     w=1
     while [ "$w" -le "$WORKERS" ]; do
@@ -213,7 +267,7 @@ echo "   🔄 reloads | goroutines | RSS"
 TIMELINE="$OUT/timeline.txt"
 echo "reload goroutines rss_mb plugin_builds reqs" > "$TIMELINE"
 for i in $(seq 1 "$RELOADS"); do
-    if [ "$MODE" = "traffic" ]; then
+    if [ "$TRAFFIC" -eq 1 ]; then
         REQ_BEFORE=$(total_reqs)
     fi
     apply_reload "$i"
@@ -224,7 +278,7 @@ for i in $(seq 1 "$RELOADS"); do
     RSS=$(echo "$SNAP" | grep '^process_resident_memory_bytes' | awk '{printf "%.0f", $2/1048576}')
     BUILDS=$(docker logs --since 4s "$CONTAINER" 2>&1 |
         grep -c "Building natively-compiled plugin")
-    if [ "$MODE" = "traffic" ]; then
+    if [ "$TRAFFIC" -eq 1 ]; then
         REQS=$(( $(total_reqs) - REQ_BEFORE ))
     else
         REQS="-"
@@ -236,7 +290,7 @@ for i in $(seq 1 "$RELOADS"); do
     docker exec "$CONTAINER" wget -qO- "http://localhost:8080/debug/pprof/heap?debug=1" \
         > "$OUT/pprof-heap-$i.txt" 2>/dev/null
 done
-if [ "$MODE" = "traffic" ]; then
+if [ "$TRAFFIC" -eq 1 ]; then
     rm -f "$FLAG"
     wait 2>/dev/null
 fi
@@ -247,8 +301,8 @@ DELTA=$((LAST_G - BASE_GORO))
 PER_RELOAD=$((DELTA / (RELOADS > 0 ? RELOADS : 1)))
 echo ""
 echo "════════════════════════════════════════════════════════════"
-if [ "$MODE" = "traffic" ]; then
-    echo "🦚 mode: traffic — $WORKERS workers, $(total_reqs) requests total (entrypoint 127.0.0.1:$HTTPS_PORT)."
+if [ "$TRAFFIC" -eq 1 ]; then
+    echo "🦚 mode: $MODE — $WORKERS workers, $(total_reqs) requests total (entrypoint 127.0.0.1:$HTTPS_PORT)."
 fi
 if [ "$DELTA" -ge 100 ]; then
     echo "🔴 LEAK CONFIRMED: +$DELTA goroutines over $RELOADS reloads (~$PER_RELOAD/reload)."

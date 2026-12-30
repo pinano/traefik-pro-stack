@@ -29,18 +29,24 @@ la fuga requiere el entorno real de host-a (tráfico vivo durante recargas y/o e
   `data/leak-canary-20261230-220647` y `...-220755`. Conclusión: la recarga en
   frío a escala NO fuga — el multiplicador de middlewares por sí solo no
   reproduce el OOM.
-- **Fase C (tráfico)**: modo `traffic` añadido al harness — publica el
-  websecure del canario en 127.0.0.1:18443 y machaca con workers concurrentes
-  durante las recargas (la carrera request×recarga de producción, sin tocar
-  80/443; el certResolver se elimina de la copia para no contactar Let's
-  Encrypt, la cadena de middlewares es idéntica). Validado en host-g.
+- **Fase C (tráfico) NEGATIVA en host-a**: 30 recargas × ~95 reqs concurrentes
+  (3.034 peticiones, 4 workers) → goroutines planas (41-57, picos transitorios
+  bajo la carrera, reposo ~41), RSS en meseta (~350-390 MB). Artefacto:
+  `data/leak-canary-20261230-221602`. Matiz: el dominio elegido fue el primer
+  Host del fichero (`example.org`, 302 → probable router de redirección,
+  cadena corta) y la LAPI del canario estaba muerta (fail-open).
+- **Fase C2 (live)**: modo `live` del harness — tráfico concurrente sobre un
+  dominio con cadena completa (selección por `crowdsec-check` adjunto) y el
+  canario unido a las redes reales del stack (`traefik`, `crowdsec`, `anubis`):
+  LAPI, Redis, AppSec, Anubis y error-pages vivos. Sin publicar más que
+  loopback; la clave bouncer solo consulta decisiones. Validado en host-g.
   Pendiente de ejecutar en host-a.
 - **Fase B (tormenta ACME)**: requiere ventana de mantenimiento (el canario
   tls-alpn-01 debe poseer 80/443). Decide el operador; no antes del 2027-01-21.
-- Hipótesis restantes para el ingrediente que falta: tráfico concurrente
-  durante recargas (Fase C), HTTP/3 (no replicable en el canario), conexiones
-  LAPI/Redis vivas (~994 goroutines de base en producción frente a ~36 del
-  canario), o el propio evento ACME (Fase B).
+- Hipótesis restantes para el ingrediente que falta: conexiones vivas en las
+  instancias de middleware (LAPI/Redis/AppSec/backends — Fase C2 la aísla),
+  HTTP/3 (no replicable en el canario) o el propio evento ACME (Fase B, decide
+  el operador).
 
 #### Harness listo: `scripts/debug-traefik-leak-canary.sh`
 
