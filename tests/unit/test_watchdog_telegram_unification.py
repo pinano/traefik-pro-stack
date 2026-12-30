@@ -92,6 +92,26 @@ def test_lapi_probe_auth_has_recovery_notice():
     assert 'clear_key "lapi_probe_auth"' in crowdsec
 
 
+def test_traefik_crash_loop_detector_bypasses_cooldown():
+    """A flapping container (OOM crash-loop) must page immediately: it is
+    'healthy' or 'restarting' between deaths, so the health path and the 24h
+    repeat cooldown both stay silent while the stack dies every ~75s (host-a
+    2026-12-30: 35+ OOM kills in 50 minutes, one single Telegram alert)."""
+    traefik = _read('config', 'watchdog', 'check-traefik.sh')
+    assert 'RestartCount' in traefik, 'the detector must track docker RestartCount'
+    assert 'WATCHDOG_CRASH_LOOP_THRESHOLD:-3' in traefik, \
+        'the delta threshold must be configurable with default 3'
+    assert 'WATCHDOG_CRASH_ALERT_COOLDOWN_MIN:-60' in traefik, \
+        'the crash-loop alert must have its own short cooldown (default 1h)'
+    assert 'OOMKilled' in traefik, 'an OOM kill must trigger the crash-loop alert directly'
+    # The crash-loop alert must NOT go through alert_key (24h dedup): it uses
+    # tg_event directly, gated only by its own short-cooldown state file.
+    crash_block = traefik[traefik.index('Crash-loop detector'):traefik.index('HEALTH=')]
+    assert 'tg_event' in crash_block
+    assert 'alert_key' not in crash_block
+    assert 'traefik_crash_alert_state' in crash_block
+
+
 def test_lib_sends_html_with_preview_disabled_and_fallback():
     lib = _read('config', 'watchdog', 'lib-telegram.sh')
     assert 'parse_mode: "HTML"' in lib

@@ -90,6 +90,42 @@ CONTAINER_ID=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT
 if [ -z "$CONTAINER_ID" ]; then
     echo "⚠️  Traefik container not found (project=$PROJECT_NAME) — skipping health auto-restart."
 else
+    # --- Crash-loop detector (bypasses the 24h alert cooldown) -----------------
+    # A container dying every ~75s (OOM, port-bind failure) is 'healthy' or
+    # 'restarting' between deaths: the health-based path below and the 24h
+    # repeat cooldown both stay silent while the stack flaps (host-a incident
+    # 2026-12-30: 35+ OOM kills in 50 minutes, one single Telegram alert).
+    # RestartCount delta >= 3 within one cycle (5 min) pages immediately, with
+    # its own short cooldown so an ongoing crash-loop still re-pages hourly.
+    RC=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER_ID" 2>/dev/null)
+    OOM=$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER_ID" 2>/dev/null)
+    case "$RC" in ''|*[!0-9]*) RC=0;; esac
+    CRASH_COUNT_FILE=/tmp/traefik_restart_count_prev
+    CRASH_STATE_FILE=/tmp/traefik_crash_alert_state
+    PREV_RC=$(cat "$CRASH_COUNT_FILE" 2>/dev/null)
+    case "$PREV_RC" in ''|*[!0-9]*) PREV_RC="$RC";; esac
+    DELTA=$((RC - PREV_RC))
+    echo "$RC" > "$CRASH_COUNT_FILE"
+
+    CRASH_THRESHOLD="${WATCHDOG_CRASH_LOOP_THRESHOLD:-3}"
+    CRASH_COOLDOWN=$(( ${WATCHDOG_CRASH_ALERT_COOLDOWN_MIN:-60} * 60 ))
+    if [ "$DELTA" -ge "$CRASH_THRESHOLD" ] || [ "$OOM" = "true" ]; then
+        NOW_EPOCH=$(date +%s)
+        LAST_CRASH_ALERT=$(cat "$CRASH_STATE_FILE" 2>/dev/null || echo 0)
+        case "$LAST_CRASH_ALERT" in ''|*[!0-9]*) LAST_CRASH_ALERT=0;; esac
+        if [ $((NOW_EPOCH - LAST_CRASH_ALERT)) -ge "$CRASH_COOLDOWN" ]; then
+            echo "$NOW_EPOCH" > "$CRASH_STATE_FILE"
+            if [ "$OOM" = "true" ]; then
+                CRASH_REASON="was <b>OOMKilled</b> — the kernel killed it for exceeding its memory limit"
+            else
+                CRASH_REASON="restarted <b>${DELTA}</b> times within one watchdog cycle"
+            fi
+            tg_event "🔴" "Traefik: CRASH-LOOP detected" \
+                "Traefik ${CRASH_REASON}. It is <b>flapping right now</b> — this alert bypasses the 24h repeat cooldown and re-pages hourly until it stabilizes." \
+                "Check <code>docker inspect ${PROJECT_NAME}-traefik-1</code> and <code>docker logs --tail 100</code>."
+        fi
+    fi
+
     HEALTH=$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER_ID" 2>/dev/null)
 
     if [ "$HEALTH" = "healthy" ]; then
