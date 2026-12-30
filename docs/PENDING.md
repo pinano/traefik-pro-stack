@@ -96,14 +96,19 @@ Lecciones ya incorporadas al script (verificadas en el host canario 2026-12-30):
 3. Montar `config/traefik/captcha.html` en el canario: sin él el middleware
    bouncer falla validación y esos routers no construyen cadena (repro sesgado).
 
-- [ ] Diseñar/implementar la reducción de multiplicación routers×middlewares en
-  `generate-config.py`: mover `global-ratelimit` + `crowdsec-check` a nivel de
-  entrypoint (2726 instancias → ~2). Matiz de semántica a decidir: el tier de
-  assets (100/200) se subsume en el global (60/120); el escudo pasa a ser global
-  real por IP (hoy un atacante multiplica 60 rps × 680 dominios).
+- [x] **IMPLEMENTADO (2026-12-30): compartir el estado del bouncer por middleware**
+  en el edge compilado (`4a7c257`) — NO el enfoque entrypoint descartado antes:
+  el multi-key captcha (claves por cliente) impide una cadena entrypoint por
+  Host, y el rate limit por-router no es el que fuga. El patch vendoriza el
+  plugin upstream (v1.8.5, pristine) y comparte UN estado de clientes
+  (LAPI/Redis/captcha) por nombre de middleware + hash de config resuelta:
+  ~2726 instancias completas → ~8 estados compartidos (uno por juego de claves
+  + ban-only + variantes assets). Semántica de config intacta. Upstreamable a
+  maxlerebourg. Pendiente: build CI en ghcr → canary sailti con config real
+  (medir builds/recarga y goroutines) → swap antes del **2027-01-21**.
+  Ficheros: `traefik-build/embedded-plugins/crowdsec-bouncer{,-state.patch}`,
+  `traefik-build/dockerfile`.
 - [ ] Evaluar `httpChallenge` vs `tlsChallenge` en canary (¿evita las 2 recargas
   por SAN?). Cuidado con dominios tras CDN que rompan http-01.
-- [ ] Revisar `traefik-build/embedded-plugins/embedded.go`: evitar emitir
-  "Building natively-compiled plugin" 2726 veces por recarga.
 - [ ] Seguir issues upstream (#11119, #13618, #13704) por si sale release parcheada
   → bump de `TRAEFIK_IMAGE` en `traefik-build`.
