@@ -78,6 +78,30 @@ def test_persist_is_idempotent_and_non_destructive(tmp_path):
     assert "OTHER_KEY=x" in lines
 
 
+def test_persist_value_stays_bash_sourceable(tmp_path):
+    """Regression v2026.12.30.1: the value was persisted unquoted, so every
+    boot path that sources .env as bash (01-env-sync, restart-internal, stop,
+    health, maintenance, upgrade-postgres) tried to execute the second
+    collection name as a command (exit 127) — the 2nd make start and every
+    Dashboard soft-restart broke after the first persist."""
+    envfile = tmp_path / ".env"
+    envfile.write_text("OTHER_KEY=x\n", encoding="utf-8")
+    value = "crowdsecurity/traefik crowdsecurity/wordpress"
+
+    proc = _bash(
+        f'source "{LIB}"; crowdsec_collections_persist "{value}" "{envfile}"',
+        tmp_path)
+    assert proc.returncode == 0, proc.stderr
+
+    line = [l for l in envfile.read_text(encoding="utf-8").splitlines()
+            if l.startswith("CROWDSEC_COLLECTIONS=")][0]
+    assert line == f'CROWDSEC_COLLECTIONS="{value}"', "value must be persisted double-quoted"
+
+    proc = _bash('set -eo pipefail; source ./.env; echo "$CROWDSEC_COLLECTIONS"', tmp_path)
+    assert proc.returncode == 0, f"source .env must not fail: {proc.stderr}"
+    assert proc.stdout.strip() == value, "sourcing must round-trip the exact value"
+
+
 def test_for_acquis_matches_disk_state(tmp_path):
     acquis = tmp_path / "acquis.yaml"
 

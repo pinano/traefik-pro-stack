@@ -62,16 +62,21 @@ crowdsec_collections_for_acquis() {
 # crowdsec_collections_persist VALUE [ENV_FILE] — idempotently writes the value
 # into the env file so a plain 'docker compose up' is self-sufficient. Only the
 # CROWDSEC_COLLECTIONS key is touched; missing file is a no-op (nothing to make
-# self-sufficient). Unquoted on purpose: the env-file parser keeps spaces in
-# plain values, and 02-credentials.sh strips quotes on the in-memory path.
-# Atomic rewrite (no sed -i: not portable to macOS bash 3.2 hosts).
+# self-sufficient). The value is written DOUBLE-QUOTED: it contains spaces and
+# several boot paths source the env file as bash (01-env-sync, restart-internal,
+# stop, health, maintenance, upgrade-postgres) — an unquoted space makes
+# 'source' try to execute the second collection name as a command (exit 127,
+# broke the 2nd make start and every Dashboard soft-restart; incident
+# 2026-12-30, first two hosts of the v2026.12.30.1 rollout). Compose strips the
+# quotes when interpolating (.env has always shipped this key quoted from
+# .env.dist). Atomic rewrite (no sed -i: not portable to macOS bash 3.2 hosts).
 crowdsec_collections_persist() {
     local value="$1"
     local envfile="${2:-.env}"
     [ -f "$envfile" ] || return 0
     local tmpfile
     tmpfile=$(mktemp "$(dirname "$envfile")/.env.tmp.XXXXXX") || return 1
-    awk -v repl="CROWDSEC_COLLECTIONS=$value" '
+    awk -v repl="CROWDSEC_COLLECTIONS=\"$value\"" '
         /^CROWDSEC_COLLECTIONS=/ { if (!done) { print repl; done = 1 } next }
         { print }
         END { if (!done) print repl }
