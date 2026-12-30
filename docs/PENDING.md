@@ -105,7 +105,10 @@ Lecciones ya incorporadas al script (verificadas en el host canario 2026-12-30):
   ~2726 instancias completas → ~8 estados compartidos (uno por juego de claves
   + ban-only + variantes assets). Semántica de config intacta. Upstreamable a
   maxlerebourg. Pendiente: build CI en ghcr → canary sailti con config real
-  (medir builds/recarga y goroutines) → swap antes del **2027-01-21**.
+  (verificar cadena funcional completa y en DEBUG el reuso de estado compartido;
+  RSS/goroutines planas como en las fases previas — la confirmación de la
+  eliminación de la fuga solo llega con la tormenta real) → swap antes del
+  **2027-01-21**.
   Ficheros: `traefik-build/embedded-plugins/crowdsec-bouncer{,-state.patch}`,
   `traefik-build/dockerfile`.
 - [ ] Evaluar `httpChallenge` vs `tlsChallenge` en canary (¿evita las 2 recargas
