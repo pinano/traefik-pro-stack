@@ -151,16 +151,20 @@ else
 fi
 
 # ─── Custom Telegram message template (Go text/template + HTML) ──────────────
-# Unified (host-b) visual contract, same 3-block structure as the watchdog:
+# Unified visual contract, same 3-block structure as the watchdog:
 #   <EMOJI> [Grafana] <short_host> · <alertname>
 #   • description / summary
 #   • Severity · Service
 #   ↳ View Alert / Silence links
-# All dynamic fields go through the `html` filter; domain suffixes are trimmed
-# so alerts read 'host-d' instead of 'host-d.host-b.com'.
+# All dynamic fields go through the `html` filter; the deployment domain
+# (DOMAIN from .env) is trimmed so alerts read 'host-d' instead of
+# 'host-d.host-g.pinano.org'. Empty DOMAIN → hosts stay untouched.
+DOMAIN="${DOMAIN:-$(grep -E '^DOMAIN=' ./.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')}"
+TRIM_CHAIN=""
+[ -n "$DOMAIN" ] && TRIM_CHAIN=" | trimSuffix \".${DOMAIN}\""
 read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
 {{- $first := index .Alerts 0 -}}
-{{- $host := $first.Labels.host | trimSuffix ".host-b.com" | trimSuffix ".host-c.es" | trimSuffix ".host-a.com" -}}
+{{- $host := $first.Labels.host__TRIM_CHAIN__ -}}
 {{- if eq .Status "firing" -}}
   {{- if eq $first.Labels.severity "warning" }}🟠{{ else }}🔴{{ end }} <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>{{ $first.Labels.alertname | html }}</b>
 {{- else }}🟢 <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>Resolved: {{ $first.Labels.alertname | html }}</b>
@@ -172,6 +176,9 @@ read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
 {{- end }}
 {{ end -}}
 GOTEMPLATE
+# Render the deployment-domain trim chain into the Go template (the heredoc
+# stays quoted so bash never expands the template's own ${{ }} tokens).
+TELEGRAM_TEMPLATE="${TELEGRAM_TEMPLATE//__TRIM_CHAIN__/$TRIM_CHAIN}"
 
 # Build the JSON payload safely with python3, passing all values as environment
 # variables (never embedded in code). Using <<'PYEOF' (quoted delimiter) prevents

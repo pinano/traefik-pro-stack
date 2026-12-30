@@ -128,18 +128,20 @@ def test_lib_sends_html_with_preview_disabled_and_fallback():
         'the plain-text fallback must omit parse_mode'
 
 
-def test_lib_host_short_strips_known_suffixes():
+def test_lib_short_host_derives_from_server_domain():
     lib = _read('config', 'watchdog', 'lib-telegram.sh')
-    for suffix in ('.host-b.com', '.host-c.es', '.host-a.com'):
-        assert suffix in lib, f'short_host must strip {suffix}'
+    assert 'SERVER_DOMAIN' in lib, 'short_host must derive the suffix from SERVER_DOMAIN'
+    for hardcoded in ('.host-b.com', '.host-c.es', '.host-a.com'):
+        assert hardcoded not in lib, f'no deployment-specific suffix allowed: {hardcoded}'
 
 
 def test_grafana_contact_point_template_is_unified():
     setup = _read('scripts', 'setup-grafana-alerting.sh')
     assert '[Grafana]</b>' in setup
-    assert 'trimSuffix ".host-b.com"' in setup
-    assert 'trimSuffix ".host-c.es"' in setup
-    assert 'trimSuffix ".host-a.com"' in setup
+    assert '__TRIM_CHAIN__' in setup, 'trim chain must be rendered from DOMAIN'
+    assert 'trimSuffix' in setup, 'trim chain must use trimSuffix'
+    for hardcoded in ('.host-b.com', '.host-c.es', '.host-a.com'):
+        assert hardcoded not in setup, f'no deployment-specific suffix allowed: {hardcoded}'
     assert '| html' in setup, 'dynamic fields must go through the html filter'
     assert '"disable_web_page_preview": True' in setup
     assert '"parse_mode":               "HTML"' in setup

@@ -30,7 +30,7 @@ fi
 if [ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${WATCHDOG_TELEGRAM_RECIPIENT_ID:-}" ]; then
     echo "⚠️  Warning: Telegram credentials not configured — alerts will be logged locally only."
 fi
-# Shared Telegram helper (host-b visual contract): short_host, escape_html,
+# Shared Telegram helper (visual contract): short_host, escape_html,
 # tg_event/tg_resolved and tg_send with safe truncation + plain-text fallback.
 . /lib-telegram.sh
 
