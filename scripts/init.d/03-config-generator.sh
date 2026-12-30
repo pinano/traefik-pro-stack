@@ -35,14 +35,17 @@ source: appsec
 name: traefikAppSec
 EOF
 
-    # Inject AppSec collections into COLLECTIONS if not already present
-    APPSEC_COLLECTIONS="crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules"
-    for col in $APPSEC_COLLECTIONS; do
-        if [[ "$CROWDSEC_COLLECTIONS" != *"$col"* ]]; then
-            CROWDSEC_COLLECTIONS="$CROWDSEC_COLLECTIONS $col"
-        fi
-    done
+    # Compute the canonical COLLECTIONS value (append-only) and persist it to
+    # .env: a plain 'docker compose up' reading .env alone must recreate
+    # crowdsec with the same collections this acquis.yaml requires — an
+    # ephemeral export only covers the current make start shell (host-a
+    # incident 2026-12-30: env drift → crowdsec recreated without the AppSec
+    # collections → fatal crash-loop).
+    _ccl_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    source "$_ccl_dir/lib-crowdsec-collections.sh"
+    CROWDSEC_COLLECTIONS=$(crowdsec_collections_append "$CROWDSEC_COLLECTIONS")
     export CROWDSEC_COLLECTIONS
+    crowdsec_collections_persist "$CROWDSEC_COLLECTIONS" ./.env
 fi
 
 # Idempotent write: only update acquis.yaml if content changed

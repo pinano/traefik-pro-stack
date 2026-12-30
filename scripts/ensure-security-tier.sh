@@ -66,6 +66,18 @@ ensure_security_tier() {
         return 0
     fi
 
+    # The recreated crowdsec must match what acquis.yaml on disk requires:
+    # if it carries an AppSec listener block, the appsec collections must be
+    # in the container env or CrowdSec crash-loops at startup. This context
+    # (dashboard self-heal) may never have run 03-config-generator.sh, so the
+    # value comes from the file on disk, not from the local flags.
+    if [ -f ./scripts/lib-crowdsec-collections.sh ]; then
+        CROWDSEC_COLLECTIONS=$(crowdsec_collections_for_acquis \
+            "$(grep -E '^CROWDSEC_COLLECTIONS=' ./.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\"' | xargs)" \
+            ./config/crowdsec/acquis.yaml)
+        export CROWDSEC_COLLECTIONS
+    fi
+
     if docker compose -p "$project" $COMPOSE_FILES --profile crowdsec up -d crowdsec redis; then
         echo "   ✅ Security tier started (self-heal)."
     else
