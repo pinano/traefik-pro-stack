@@ -63,7 +63,9 @@ services:
           cpus: '0.10'
           memory: 1G
         limits:
-          memory: 3G
+          # Per-host knob for high-traffic hosts (6G/8G): see TRAEFIK_MEM_LIMIT
+          # in .env.dist. Applied by 'make start', no rebuild needed.
+          memory: ${TRAEFIK_MEM_LIMIT:-3G}
     logging:
       driver: "json-file"
       options:

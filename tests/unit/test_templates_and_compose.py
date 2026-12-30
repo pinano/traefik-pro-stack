@@ -5,9 +5,29 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES_DIR = REPO_ROOT / "config" / "dashboard" / "templates"
+
+
+def test_traefik_mem_limit_is_a_per_host_knob():
+    """The traefik memory ceiling must come from TRAEFIK_MEM_LIMIT with the
+    historical 3G default: high-traffic hosts raise it (6G/8G) via .env,
+    every other host keeps the current behavior without touching anything."""
+    edge_path = REPO_ROOT / "docker-compose-edge.yaml"
+    with open(edge_path, encoding="utf-8") as f:
+        edge = yaml.safe_load(f)
+    limits = edge["services"]["traefik"]["deploy"]["resources"]["limits"]
+    assert limits["memory"] == "${TRAEFIK_MEM_LIMIT:-3G}", \
+        "the compose limit must interpolate TRAEFIK_MEM_LIMIT with default 3G"
+    reservation = edge["services"]["traefik"]["deploy"]["resources"]["reservations"]
+    assert reservation["memory"] == "1G", "the reservation must stay at 1G"
+
+    with open(REPO_ROOT / ".env.dist", encoding="utf-8") as f:
+        dist = f.read()
+    assert "TRAEFIK_MEM_LIMIT=3G" in dist, \
+        ".env.dist must document the knob with the same default as compose"
 
 
 def test_dashboard_templates_syntax_blocks_and_csrf():
