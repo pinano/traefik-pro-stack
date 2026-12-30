@@ -41,12 +41,31 @@ la fuga requiere el entorno real de host-a (tráfico vivo durante recargas y/o e
   LAPI, Redis, AppSec, Anubis y error-pages vivos. Sin publicar más que
   loopback; la clave bouncer solo consulta decisiones. Validado en host-g.
   Pendiente de ejecutar en host-a.
-- **Fase B (tormenta ACME)**: requiere ventana de mantenimiento (el canario
-  tls-alpn-01 debe poseer 80/443). Decide el operador; no antes del 2027-01-21.
-- Hipótesis restantes para el ingrediente que falta: conexiones vivas en las
-  instancias de middleware (LAPI/Redis/AppSec/backends — Fase C2 la aísla),
-  HTTP/3 (no replicable en el canario) o el propio evento ACME (Fase B, decide
-  el operador).
+- **Fase C2 (live) NEGATIVA en host-a**: 30 recargas con ~96 reqs concurrentes
+  cada una (3.096 peticiones) a través de la cadena completa y LÓGICA VIVA —
+  LAPI, Redis, AppSec y Anubis reales (redes del stack adjuntas al canario),
+  cero errores del plugin, dominio con `crowdsec-check` adjunto (el 302 es el
+  reto PoW de Anubis real). Goroutines planas (40-51, reposo ~41), RSS en
+  meseta (~350-390 MB), 2.717-5.434 builds de plugin por recarga. Artefacto:
+  `data/leak-canary-20261230-222343`.
+- **Fase B (tormenta ACME real) — decisión del operador**. Las Fases A/C/C2
+  descartan recarga en frío, recarga bajo tráfico y recarga bajo tráfico con
+  servicios vivos. Quedan: (a) el evento ACME real (renovaciones tls-alpn-01
+  con su Present/CleanUp por SAN y cientos de recargas en minutos), (b) HTTP/3
+  (no replicable en el canario), (c) el envejecimiento largo (la fuga quizá
+  necesita cientos de recargas acumuladas, no 30).
+  **Plan recomendado (sin ventana)**: instrumentar producción con un knob
+  opt-in `TRAEFIK_DEBUG_PPROF` (api.debug + api.insecure en el template
+  estático; el :8080 interno nunca se publica fuera del host) y muestrear
+  goroutines/RSS/pprof cada minuto desde un script durante la tormenta real
+  del **2027-01-21**. Con `TRAEFIK_MEM_LIMIT=16G` y el watchdog pagando cada
+  hora, la ventana se atraviesa con datos en lugar de a ciegas.
+  **Alternativa**: ventana manual de mantenimiento donde el canary posea
+  80/443 + copia de acme.json y se fuerce la renovación completa del lote.
+- Hipótesis restantes para el ingrediente que falta: el propio evento ACME
+  (Present/CleanUp por SAN + cientos de recargas encadenadas), HTTP/3 (no
+  replicable en el canario) o la acumulación a muy largo plazo (>30 recargas).
+  La Fase B instrumentada discrimina las tres.
 
 #### Harness listo: `scripts/debug-traefik-leak-canary.sh`
 
