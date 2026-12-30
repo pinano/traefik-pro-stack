@@ -379,6 +379,27 @@ if ! $COMPOSE_CMD $COMPOSE_FILES up -d --remove-orphans; then
 fi
 echo "   ✅ Services started successfully."
 
+# Single-file bind mounts (dashboard: VERSION; watchdog: check-*.sh,
+# lib-telegram.sh) resolve to the inode present at container creation. Any
+# git operation that rewrites those files (reset --hard, checkout, release
+# bumps) leaves the container reading the OLD inode — the dashboard shows a
+# stale VERSION and the watchdog runs stale checks — while compose sees no
+# config change and silently skips recreation (2026-12-31: seen on the
+# post-rewrite fleet rollout). When HEAD moved since the last boot,
+# force-recreate the affected services; an unchanged HEAD makes this a no-op.
+HEAD_STAMP="./data/.last-boot-head"
+LAST_HEAD=""
+[ -f "$HEAD_STAMP" ] && LAST_HEAD=$(cat "$HEAD_STAMP" 2>/dev/null)
+CURRENT_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
+if [ -n "$CURRENT_HEAD" ] && [ "$CURRENT_HEAD" != "$LAST_HEAD" ]; then
+    echo "   🔄 Code changed since last boot — recreating single-file bind-mount services..."
+    $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate dashboard > /dev/null 2>&1 || true
+    if [[ "${WATCHDOG_ENABLE:-true}" != "false" ]]; then
+        $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate watchdog > /dev/null 2>&1 || true
+    fi
+fi
+[ -n "$CURRENT_HEAD" ] && echo "$CURRENT_HEAD" > "$HEAD_STAMP" 2>/dev/null || true
+
 echo "   🔍 Verifying Core DNS records..."
 CORE_SUBS=("${DASHBOARD_SUBDOMAIN:-dashboard}")
 MISSING_DNS=()
