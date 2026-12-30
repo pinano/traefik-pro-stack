@@ -1,3 +1,9 @@
+## v2026.12.31 (2026-12-31)
+
+- fix(audit): strip both quotes when parsing quoted .env values (249a998)
+- fix(crowdsec): quote persisted CROWDSEC_COLLECTIONS — unquoted value broke source .env (2c30e0a)
+- docs(pending): Track 2 validated — canary green, release v2026.12.30.1 sealed (6df01e9)
+
 ## v2026.12.30.1 (2026-12-30)
 
 - fix(watchdog): track check scripts as executable (479375a)
