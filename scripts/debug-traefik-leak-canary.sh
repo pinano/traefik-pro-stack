@@ -11,10 +11,18 @@
 #   - captures /debug/pprof goroutine + heap dumps after every reload
 #
 # Usage (from the repo root of the host under study):
-#   sudo ./scripts/debug-traefik-leak-canary.sh [RELOADS]
+#   ./scripts/debug-traefik-leak-canary.sh [RELOADS] [MODE]
 #     RELOADS        number of dynamic reloads to force (default 5)
+#     MODE           offline | traffic (default offline)
+#                    traffic publishes the canary websecure entrypoint on
+#                    127.0.0.1:<CANARY_HTTPS_PORT> (default 18443) and hammers
+#                    it with concurrent requests during the reload loop — the
+#                    request×reload race production has, without touching
+#                    ports 80/443. Requires curl on the host.
 # Env overrides:
 #   CANARY_METRICS_PORT   host port for metrics/pprof (default 18080)
+#   CANARY_HTTPS_PORT     traffic-mode https port (default 18443)
+#   CANARY_WORKERS        traffic-mode concurrent workers (default 4)
 #   TRAEFIK_IMAGE         canary image (default: same as .env / v3.8.3)
 #
 # Output: ./data/leak-canary-<timestamp>/ with the timeline, pprof dumps and
@@ -22,12 +30,18 @@
 set -u
 
 RELOADS="${1:-5}"
+MODE="${2:-offline}"
 METRICS_PORT="${CANARY_METRICS_PORT:-18080}"
 CONTAINER="traefik-leak-canary"
 IMAGE="${TRAEFIK_IMAGE:-ghcr.io/pinano/traefik-compiled:v3.8.3}"
 OUT="./data/leak-canary-$(date +%Y%m%d-%H%M%S)"
 SRC_DYNAMIC="./config/traefik/dynamic-config"
 DYNAMIC_FILE="routers-generated.yaml"
+
+if [ "$MODE" != "offline" ] && [ "$MODE" != "traffic" ]; then
+    echo "   ❌ MODE must be 'offline' or 'traffic' (got: $MODE)."
+    exit 1
+fi
 
 # --- Pre-flight -------------------------------------------------------------
 if [ ! -f "$SRC_DYNAMIC/$DYNAMIC_FILE" ]; then
@@ -49,10 +63,34 @@ if [ -f .env ]; then
     unset _CANARY_IMG_KEPT
 fi
 
-echo "   🧪 Leak canary: image=$IMAGE reloads=$RELOADS metrics=127.0.0.1:$METRICS_PORT"
+echo "   🧪 Leak canary: image=$IMAGE reloads=$RELOADS mode=$MODE metrics=127.0.0.1:$METRICS_PORT"
 docker rm -f "$CONTAINER" >/dev/null 2>&1
 mkdir -p "$OUT"
 cp -R "$SRC_DYNAMIC" "$OUT/dynamic"
+
+# --- Traffic-mode prep ------------------------------------------------------
+HTTPS_PORT="${CANARY_HTTPS_PORT:-18443}"
+WORKERS="${CANARY_WORKERS:-4}"
+DOMAIN=""
+if [ "$MODE" = "traffic" ]; then
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "   ❌ traffic mode needs curl on the host."
+        exit 1
+    fi
+    DOMAIN=$(grep -o 'Host(`[^`]*`)' "$OUT/dynamic/$DYNAMIC_FILE" | head -n 1 |
+        sed 's/Host(`\(.*\)`)/\1/')
+    if [ -z "$DOMAIN" ]; then
+        echo "   ❌ traffic mode: no Host rule found in $DYNAMIC_FILE."
+        exit 1
+    fi
+    # The canary must never contact Let's Encrypt: drop certResolver references
+    # so websecure routers build with the default self-signed certificate
+    # (clients use curl -k). The middleware chain is unchanged — only the
+    # certificate source differs from production.
+    sed '/^[[:space:]]*certResolver: le$/d' "$OUT/dynamic/$DYNAMIC_FILE" \
+        > "$OUT/dynamic/.routers.tmp"
+    mv "$OUT/dynamic/.routers.tmp" "$OUT/dynamic/$DYNAMIC_FILE"
+fi
 
 # --- Canary static config: real scale, isolated, pprof on -------------------
 cat > "$OUT/traefik.yaml" <<'EOF'
@@ -84,11 +122,16 @@ if [ -f ./config/traefik/captcha.html ]; then
     CAPTCHA_MOUNT="-v $(pwd)/config/traefik/captcha.html:/captcha.html:ro"
 fi
 
+PORTS="-p 127.0.0.1:$METRICS_PORT:8080"
+if [ "$MODE" = "traffic" ]; then
+    PORTS="$PORTS -p 127.0.0.1:$HTTPS_PORT:8443"
+fi
+
 docker run -d --name "$CONTAINER" \
     -v "$OUT/traefik.yaml:/etc/traefik/traefik.yaml:ro" \
     -v "$OUT/dynamic:/dynamic" \
     $CAPTCHA_MOUNT \
-    -p "127.0.0.1:$METRICS_PORT:8080" \
+    $PORTS \
     "$IMAGE" >/dev/null || { echo "   ❌ could not start the canary container."; exit 1; }
 
 # --- Wait for readiness -----------------------------------------------------
@@ -119,6 +162,41 @@ docker exec "$CONTAINER" wget -qO- "http://localhost:8080/debug/pprof/goroutine?
 BASE_GORO=$(grep '^go_goroutines' "$OUT/pprof-baseline-metrics.txt" | awk '{print $2}' | cut -d. -f1)
 echo "   📊 baseline: goroutines=$BASE_GORO"
 
+# --- Traffic workers (Phase C-lite) -----------------------------------------
+FLAG="$OUT/.stop-workers"
+total_reqs() {
+    local f sum=0
+    for f in "$OUT"/worker-*.count; do
+        [ -f "$f" ] && sum=$((sum + $(cat "$f")))
+    done
+    echo "$sum"
+}
+REQ_BEFORE=0
+if [ "$MODE" = "traffic" ]; then
+    : > "$FLAG"
+    w=1
+    while [ "$w" -le "$WORKERS" ]; do
+        (
+            n=0
+            while [ -f "$FLAG" ]; do
+                curl -sk --resolve "$DOMAIN:$HTTPS_PORT:127.0.0.1" \
+                    "https://$DOMAIN:$HTTPS_PORT/" -o /dev/null --max-time 5
+                n=$((n + 1))
+                printf '%s' "$n" > "$OUT/worker-$w.count"
+                sleep 0.1
+            done
+        ) &
+        w=$((w + 1))
+    done
+    trap 'rm -f "$FLAG"' EXIT
+    trap 'rm -f "$FLAG"; exit 130' INT TERM
+    sleep 1
+    PROBE=$(curl -sk --resolve "$DOMAIN:$HTTPS_PORT:127.0.0.1" \
+        "https://$DOMAIN:$HTTPS_PORT/" -o /dev/null -w '%{http_code}' --max-time 5)
+    echo "   🌍 traffic: $WORKERS workers -> https://$DOMAIN via 127.0.0.1:$HTTPS_PORT (last status: $PROBE)"
+    REQ_BEFORE=$(total_reqs)
+fi
+
 # --- Reload loop ------------------------------------------------------------
 # Real reloads need a change in the PARSED config: comment-only edits are
 # stripped by the YAML parser, so Traefik's hash check skips the apply and
@@ -133,8 +211,11 @@ apply_reload() {
 }
 echo "   🔄 reloads | goroutines | RSS"
 TIMELINE="$OUT/timeline.txt"
-echo "reload goroutines rss_mb plugin_builds" > "$TIMELINE"
+echo "reload goroutines rss_mb plugin_builds reqs" > "$TIMELINE"
 for i in $(seq 1 "$RELOADS"); do
+    if [ "$MODE" = "traffic" ]; then
+        REQ_BEFORE=$(total_reqs)
+    fi
     apply_reload "$i"
     sleep 3
     SNAP=$(snapshot)
@@ -143,13 +224,22 @@ for i in $(seq 1 "$RELOADS"); do
     RSS=$(echo "$SNAP" | grep '^process_resident_memory_bytes' | awk '{printf "%.0f", $2/1048576}')
     BUILDS=$(docker logs --since 4s "$CONTAINER" 2>&1 |
         grep -c "Building natively-compiled plugin")
-    echo "   🔄     $R |    $G | $RSS MB (plugin builds this reload: $BUILDS)"
-    echo "$R $G $RSS $BUILDS" >> "$TIMELINE"
+    if [ "$MODE" = "traffic" ]; then
+        REQS=$(( $(total_reqs) - REQ_BEFORE ))
+    else
+        REQS="-"
+    fi
+    echo "   🔄     $R |    $G | $RSS MB (plugin builds: $BUILDS, reqs: $REQS)"
+    echo "$R $G $RSS $BUILDS $REQS" >> "$TIMELINE"
     docker exec "$CONTAINER" wget -qO- "http://localhost:8080/debug/pprof/goroutine?debug=1" \
         > "$OUT/pprof-goroutine-$i.txt" 2>/dev/null
     docker exec "$CONTAINER" wget -qO- "http://localhost:8080/debug/pprof/heap?debug=1" \
         > "$OUT/pprof-heap-$i.txt" 2>/dev/null
 done
+if [ "$MODE" = "traffic" ]; then
+    rm -f "$FLAG"
+    wait 2>/dev/null
+fi
 
 # --- Verdict ----------------------------------------------------------------
 LAST_G=$(tail -n 1 "$TIMELINE" | awk '{print $2}')
@@ -157,6 +247,9 @@ DELTA=$((LAST_G - BASE_GORO))
 PER_RELOAD=$((DELTA / (RELOADS > 0 ? RELOADS : 1)))
 echo ""
 echo "════════════════════════════════════════════════════════════"
+if [ "$MODE" = "traffic" ]; then
+    echo "🦚 mode: traffic — $WORKERS workers, $(total_reqs) requests total (entrypoint 127.0.0.1:$HTTPS_PORT)."
+fi
 if [ "$DELTA" -ge 100 ]; then
     echo "🔴 LEAK CONFIRMED: +$DELTA goroutines over $RELOADS reloads (~$PER_RELOAD/reload)."
 elif [ "$DELTA" -ge 20 ]; then

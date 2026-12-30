@@ -20,6 +20,28 @@ la fuga requiere el entorno real de host-a (tráfico vivo durante recargas y/o e
   recargas dinámicas, capturar `debug/pprof/goroutine?debug=1` y `/heap` para
   identificar la función exacta que fuga.
 
+#### Estado del estudio (2026-12-30)
+
+- **Fase A (offline) NEGATIVA en host-a** con la config real a escala completa
+  (54.129 líneas, ~2717 adjuntos de plugin por recarga verificados en logs):
+  15 y 30 recargas sin tráfico → goroutines planas (35-39), RSS en meseta
+  (~350-390 MB, sin crecimiento). Artefactos en host-a:
+  `data/leak-canary-20261230-220647` y `...-220755`. Conclusión: la recarga en
+  frío a escala NO fuga — el multiplicador de middlewares por sí solo no
+  reproduce el OOM.
+- **Fase C (tráfico)**: modo `traffic` añadido al harness — publica el
+  websecure del canario en 127.0.0.1:18443 y machaca con workers concurrentes
+  durante las recargas (la carrera request×recarga de producción, sin tocar
+  80/443; el certResolver se elimina de la copia para no contactar Let's
+  Encrypt, la cadena de middlewares es idéntica). Validado en host-g.
+  Pendiente de ejecutar en host-a.
+- **Fase B (tormenta ACME)**: requiere ventana de mantenimiento (el canario
+  tls-alpn-01 debe poseer 80/443). Decide el operador; no antes del 2027-01-21.
+- Hipótesis restantes para el ingrediente que falta: tráfico concurrente
+  durante recargas (Fase C), HTTP/3 (no replicable en el canario), conexiones
+  LAPI/Redis vivas (~994 goroutines de base en producción frente a ~36 del
+  canario), o el propio evento ACME (Fase B).
+
 #### Harness listo: `scripts/debug-traefik-leak-canary.sh`
 
 Automatiza lo anterior de forma aislada (sin tocar puertos de producción):
