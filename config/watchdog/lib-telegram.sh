@@ -58,15 +58,30 @@ tg_truncate() {
         # One oversized line: hard cut, then back off any partial trailing tag.
         HEAD="$(printf '%s' "${TEXT}" | head -c $((MAX - RESERVE)) | sed 's/<[^>]*$//')"
     fi
+    # A cut can also leave an element OPEN (its '<tag>' survived the cut but
+    # the '</tag>' did not — e.g. '... <b>bold'): char counts look balanced,
+    # yet Telegram rejects the message exactly like a partial tag. Innermost
+    # first, drop the last unmatched tag together with its trailing content.
+    for TAG in code i b; do
+        OPENS=$(printf '%s' "${HEAD}" | grep -oE "<${TAG}>" | wc -l)
+        CLOSES=$(printf '%s' "${HEAD}" | grep -oE "</${TAG}>" | wc -l)
+        if [ "${OPENS}" -gt "${CLOSES}" ]; then
+            HEAD="$(printf '%s' "${HEAD}" | sed "s/<${TAG}>[^<]*\$//")"
+        fi
+    done
     printf '%s\n… (truncated)' "${HEAD}"
 }
 
 # _tg_post PAYLOAD_JSON — POST the JSON body, echo Telegram's raw response.
+# The bot token goes to curl via a stdin config file (-K -), never as part of
+# the argv: argv is readable from ps by anything on the host (standard set in
+# 32c10e4 for the AppSec/LAPI keys).
 _tg_post() {
-    curl -s --max-time 20 -X POST \
-        "https://api.telegram.org/bot${WATCHDOG_TELEGRAM_BOT_TOKEN}/sendMessage" \
-        -H "Content-Type: application/json" \
-        -d "$1"
+    printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' \
+        "${WATCHDOG_TELEGRAM_BOT_TOKEN}" |
+        curl -s --max-time 20 -K - -X POST \
+            -H "Content-Type: application/json" \
+            -d "$1"
 }
 
 # tg_send TEXT_HTML — build the JSON payload (jq does the string escaping) and

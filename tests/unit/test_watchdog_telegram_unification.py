@@ -59,6 +59,39 @@ def test_clear_key_uses_green_resolved_header():
         assert 'is back to normal' not in content or 'tg_resolved' in content
 
 
+def test_alert_state_seals_only_on_successful_delivery():
+    """alert_key must not seal the state when tg_event fails: a dropped alert
+    has to retry on the next cycle instead of staying suppressed for a full
+    repeat cycle."""
+    for script in CHECK_SCRIPTS:
+        content = _read('config', 'watchdog', script)
+        assert 'if tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"; then' in content, \
+            f'{script}: alert_key must seal the state only on successful delivery'
+
+
+def test_bot_token_never_in_argv():
+    """The bot token reaches curl via a stdin config file (-K -), never as
+    part of the URL argument (readable from ps by anything on the host)."""
+    lib = _read('config', 'watchdog', 'lib-telegram.sh')
+    assert '-K -' in lib, 'curl must read the URL from a stdin config file'
+    assert 'bot%s/sendMessage' in lib
+    assert 'api.telegram.org/bot${WATCHDOG_TELEGRAM_BOT_TOKEN}' not in lib, \
+        'the token must not be interpolated into the curl argv'
+
+
+def test_truncate_strips_unclosed_trailing_element():
+    lib = _read('config', 'watchdog', 'lib-telegram.sh')
+    assert 'for TAG in code i b; do' in lib, \
+        'tg_truncate must close-check each known element after the cut'
+    assert 's/<${TAG}>[^<]*\\$//' in lib, \
+        'tg_truncate must strip the trailing unmatched tag with its content'
+
+
+def test_lapi_probe_auth_has_recovery_notice():
+    crowdsec = _read('config', 'watchdog', 'check-crowdsec.sh')
+    assert 'clear_key "lapi_probe_auth"' in crowdsec
+
+
 def test_lib_sends_html_with_preview_disabled_and_fallback():
     lib = _read('config', 'watchdog', 'lib-telegram.sh')
     assert 'parse_mode: "HTML"' in lib
@@ -104,6 +137,8 @@ def test_host_resources_group_is_pausable():
     setup = _read('scripts', 'setup-grafana-alerting.sh')
     assert 'GRAFANA_PAUSE_HOST_RESOURCES' in setup
     assert 'rules-host-resources.yaml.dist' in setup
+    assert "grep -q 'isPaused: true'" in setup, \
+        'the pause render must fail loud when the sed pattern is a no-op'
     dist = _read('config', 'grafana', 'provisioning', 'alerting', 'rules-host-resources.yaml.dist')
     assert dist.count('isPaused: false') == 5, 'the 5 Host Resources rules default to active'
     # The render flips every isPaused value

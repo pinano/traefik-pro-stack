@@ -43,6 +43,12 @@ ALERTING_DIR="config/grafana/provisioning/alerting"
 HOST_RESOURCES_RENDERED="${ALERTING_DIR}/rules-host-resources.yaml"
 if [[ "${GRAFANA_PAUSE_HOST_RESOURCES:-false}" == "true" ]]; then
     sed 's/^        isPaused: false$/        isPaused: true/' "${ALERTING_DIR}/rules-host-resources.yaml.dist" > "${HOST_RESOURCES_RENDERED}.tmp"
+    # Fail loud when the render is a silent no-op (a reformatted .dist would
+    # provision the group ACTIVE and double-page with an external monitor).
+    if ! grep -q 'isPaused: true' "${HOST_RESOURCES_RENDERED}.tmp"; then
+        echo "      ❌ ERROR: isPaused pattern not matched in rules-host-resources.yaml.dist — Host Resources would stay ACTIVE. Fix the .dist indentation."
+        exit 1
+    fi
     mv "${HOST_RESOURCES_RENDERED}.tmp" "${HOST_RESOURCES_RENDERED}"
     echo "      🔇 Host Resources alert group provisioned PAUSED (GRAFANA_PAUSE_HOST_RESOURCES=true)."
 else

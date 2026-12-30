@@ -87,9 +87,13 @@ alert_key() {
             return
         fi
     fi
-    tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"
-    mkdir -p "$ALERT_STATE_DIR"
-    echo "$(date +%s)" > "$STATE_FILE"
+    # Seal the state only when the delivery succeeded: a failed send (network
+    # blip, Telegram rate limit) must let the next cycle retry naturally
+    # instead of suppressing this alert for a full repeat cycle.
+    if tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"; then
+        mkdir -p "$ALERT_STATE_DIR"
+        echo "$(date +%s)" > "$STATE_FILE"
+    fi
 }
 
 clear_key() {
@@ -337,6 +341,8 @@ if [ "$BOUNCER_CHECK" = "1" ] && [ -n "$WATCHDOG_APPSEC_API_KEY" ]; then
         alert_key "lapi_probe_auth" "🔴" "CrowdSec: LAPI rejected watchdog key" \
             "CrowdSec LAPI rejected the watchdog's healthcheck key (HTTP <code>$(escape_html "${HTTP_CODE}")</code>)" \
             "Re-run <code>make start</code> so 06-boot.sh re-registers <code>watchdog-appsec-healthcheck</code>."
+    elif [ "$HTTP_CODE" = "200" ]; then
+        clear_key "lapi_probe_auth"
     fi
 
     if [ -z "$HAS_TRAEFIK_BOUNCER" ]; then

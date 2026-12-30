@@ -50,9 +50,13 @@ alert_key() {
             return
         fi
     fi
-    tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"
-    mkdir -p "$ALERT_STATE_DIR"
-    echo "$(date +%s)" > "$STATE_FILE"
+    # Seal the state only when the delivery succeeded: a failed send (network
+    # blip, Telegram rate limit) must let the next cycle retry naturally
+    # instead of suppressing this alert for a full repeat cycle.
+    if tg_event "$EMOJI" "$TITLE" "$BODY" "$ACTION"; then
+        mkdir -p "$ALERT_STATE_DIR"
+        echo "$(date +%s)" > "$STATE_FILE"
+    fi
 }
 
 clear_key() {
