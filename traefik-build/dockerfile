@@ -62,6 +62,7 @@ RUN set -eux; \
 # leaked ~150-175 MiB across ~2700 instances. The patch makes instances of
 # the same middleware share one set of clients (one per captcha key set).
 RUN set -eux; \
+    mkdir -p /src && \
     cp -r /tmp/embedded-plugins/crowdsec-bouncer /src/crowdsec-bouncer-plugin && \
     cd /src/crowdsec-bouncer-plugin && \
     patch --dry-run -p1 < /tmp/embedded-plugins/crowdsec-bouncer-state.patch && \
