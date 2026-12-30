@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import re
 import sys
 import types
 
@@ -264,3 +265,15 @@ def test_soft_restart_stream_sse_auth_csrf_and_secret_redaction(tmp_path):
     )
     res_75 = api_mod.restart_stream()
     assert "data: [Process finished with code 75]\n\n" in res_75.body
+
+
+def test_gunicorn_thread_pool_covers_sse_streams():
+    """SSE streams hold worker threads for minutes: with too few threads the
+    pool starves and /healthz stops answering, so Traefik drops every SSO
+    route behind the dashboard."""
+    dockerfile_path = os.path.join(REPO_ROOT, "config", "dashboard", "Dockerfile")
+    with open(dockerfile_path, encoding="utf-8") as f:
+        content = f.read()
+    match = re.search(r'"--threads",\s*"(\d+)"', content)
+    assert match, "gunicorn --threads not found in the dashboard Dockerfile"
+    assert int(match.group(1)) >= 8, "SSE streams starve /healthz below 8 threads"

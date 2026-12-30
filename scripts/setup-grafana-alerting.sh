@@ -133,6 +133,8 @@ else
     warn "   even if you have changed their username to something other than 'admin')"
     warn ""
     warn "Then run: make grafana-setup-telegram"
+    warn ""
+    warn "Once credentials work, run 'make grafana-test-alert' to verify alert delivery."
     exit 0  # Non-fatal
 fi
 success "Admin credentials OK."

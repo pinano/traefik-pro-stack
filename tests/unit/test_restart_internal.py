@@ -8,6 +8,16 @@ RESTART_SCRIPT = REPO_ROOT / "scripts" / "restart-internal.sh"
 MAKEFILE = REPO_ROOT / "Makefile"
 
 
+def test_restart_internal_dumps_compose_stderr_on_failure():
+    """A failed 'up -d' must print the captured compose stderr and abort:
+    there is no 'set -e' here, so a bare failure falls through to the success
+    banner."""
+    content = RESTART_SCRIPT.read_text(encoding="utf-8")
+    assert '2>"$UP_ERROR_FILE"' in content, "compose stderr must be captured to a file"
+    assert "Failed to apply stack configuration" in content, "the failure path must be loud"
+    assert "exit 1" in content
+
+
 def _extract_tag_resolver_snippet() -> str:
     content = RESTART_SCRIPT.read_text(encoding="utf-8")
     start = content.index('for _svc_pair in "dashboard:STACK_DASHBOARD_TAG"')

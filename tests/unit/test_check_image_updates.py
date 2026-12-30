@@ -55,6 +55,40 @@ def test_is_prerelease():
     assert check_image_updates.is_prerelease("") is False
 
 
+def test_atomic_write_replaces_content_and_rejects_invalid_yaml(tmp_path):
+    """atomic_write swaps the file in atomically and validates YAML before
+    replacing: a partial write must never leave an un-bootable compose file."""
+    target = tmp_path / "docker-compose.yaml"
+    target.write_text("services: {}\n", encoding="utf-8")
+
+    check_image_updates.atomic_write(
+        str(target), "services:\n  web:\n    image: nginx\n", validate_yaml=True)
+    assert "nginx" in target.read_text(encoding="utf-8")
+
+    with pytest.raises(Exception):
+        check_image_updates.atomic_write(str(target), "services: [unclosed", validate_yaml=True)
+    # The previous content survives the failed write, and no temp files leak.
+    assert "nginx" in target.read_text(encoding="utf-8")
+    assert [p.name for p in tmp_path.iterdir()] == ["docker-compose.yaml"]
+
+
+def test_atomic_write_plain_conf_without_yaml_validation(tmp_path):
+    """versions.conf-style writes skip YAML validation but stay atomic."""
+    target = tmp_path / "versions.conf"
+    check_image_updates.atomic_write(str(target), "PLUGIN_CROWDSEC_VERSION=v1.2.3\n")
+    assert target.read_text(encoding="utf-8") == "PLUGIN_CROWDSEC_VERSION=v1.2.3\n"
+
+
+def test_apply_updates_fails_loud_when_plugin_pattern_noops():
+    """A reformatted traefik.yaml.template must not silently skip the plugin
+    bump and still print 'All updates applied successfully!'."""
+    source = (os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "check-image-updates.py"))
+    with open(source, encoding="utf-8") as f:
+        content = f.read()
+    assert "plugin_pattern.subn(" in content, "the plugin substitution must count matches"
+    assert "no update applied" in content, "a no-op pattern must fail loud"
+
+
 def test_is_same_flavor():
     """Test that updates don't cross OS flavors (e.g. debian to alpine)"""
     current_alpine = check_image_updates.parse_version("1.0.0-alpine")

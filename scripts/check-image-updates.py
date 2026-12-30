@@ -5,6 +5,7 @@ import re
 import urllib.request
 import urllib.error
 import json
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 # Check for virtual environment redirection if dependencies are missing
@@ -20,6 +21,31 @@ except ImportError:
     print("❌ Error: Missing required dependency 'pyyaml'.", file=sys.stderr)
     print("👉 Please run 'make init' to set up the virtual environment.", file=sys.stderr)
     sys.exit(1)
+
+def atomic_write(path, content, validate_yaml=False):
+    """Write content to path atomically (same-dir tempfile + os.replace).
+
+    A truncated or corrupted in-place write leaves the repo un-bootable
+    (compose and build-traefik parse these files on every run): write to a
+    tempfile in the target directory, optionally parse-validate it as YAML,
+    then swap it in with os.replace (atomic on POSIX).
+    """
+    tmp_fd, tmp_path = tempfile.mkstemp(
+        dir=os.path.dirname(os.path.abspath(path)) or '.',
+        prefix='.tmp-', suffix=os.path.basename(path))
+    try:
+        with os.fdopen(tmp_fd, 'w', encoding='utf-8') as f:
+            f.write(content)
+        if validate_yaml:
+            with open(tmp_path, 'r', encoding='utf-8') as f:
+                yaml.safe_load(f)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 # Regex to parse semantic version parts
 SEMVER_REGEX = re.compile(r'^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:[-+.](.*))?$')
@@ -446,8 +472,7 @@ def apply_updates(image_updates, plugin_updates):
                     content = img_pattern.sub(rf'\1{new_img}\2', content)
                 
                 if content != original_content:
-                    with open(file, 'w', encoding='utf-8') as f:
-                        f.write(content)
+                    atomic_write(file, content, validate_yaml=True)
                     print(f"  ✅ Updated Docker images in {file}")
             except Exception as e:
                 print(f"  ❌ Error updating {file}: {e}", file=sys.stderr)
@@ -467,11 +492,15 @@ def apply_updates(image_updates, plugin_updates):
                     plugin_pattern = re.compile(
                         rf'(moduleName:\s*[\'"]{escaped_module}[\'"]\s*\n\s*version:\s*[\'"]){escaped_version}([\'"])'
                     )
-                    content = plugin_pattern.sub(rf'\1{new_ver}\2', content)
+                    content, n_subs = plugin_pattern.subn(rf'\1{new_ver}\2', content)
+                    if n_subs == 0:
+                        # A reformatted template would silently skip the bump
+                        # and still report success — fail loud instead.
+                        print(f"  ❌ Plugin {p_mod}: pattern not found in {template_path} — no update applied.", file=sys.stderr)
+                        sys.exit(1)
                     
                 if content != original_content:
-                    with open(template_path, 'w', encoding='utf-8') as f:
-                        f.write(content)
+                    atomic_write(template_path, content, validate_yaml=True)
                     print(f"  ✅ Updated Traefik plugins in {template_path}")
             except Exception as e:
                 print(f"  ❌ Error updating {template_path}: {e}", file=sys.stderr)
@@ -493,8 +522,7 @@ def apply_updates(image_updates, plugin_updates):
                             r'^(PLUGIN_CROWDSEC_VERSION=).*$', rf'\g<1>{new_ver}',
                             new_conf, flags=re.MULTILINE)
                 if new_conf != conf:
-                    with open(versions_conf, 'w', encoding='utf-8') as f:
-                        f.write(new_conf)
+                    atomic_write(versions_conf, new_conf)
                     print(f"  ✅ Synced PLUGIN_CROWDSEC_VERSION in {versions_conf}")
                     print("     ⚠️  The new plugin ships only after the next build-traefik run:")
                     print("        commit, push, wait for the workflow green, then canary the artifact.")

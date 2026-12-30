@@ -113,9 +113,21 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     # hub.crowdsec.net we warn and boot with the existing parsers. The container
     # is restarted ONLY when the hub actually changed, so the common case adds
     # ~2s to the boot.
+    # 'timeout' is GNU coreutils; macOS only ships it as gtimeout (brew
+    # coreutils) or not at all. Without it, run unbounded rather than failing
+    # the boot: the hub refresh is idempotent and fail-open. The unquoted
+    # expansion drops the empty word (bash 3.2-safe) when no timeout exists.
+    HUB_TIMEOUT_CMD=""
+    if command -v timeout >/dev/null 2>&1; then
+        HUB_TIMEOUT_CMD="timeout 90"
+    elif command -v gtimeout >/dev/null 2>&1; then
+        HUB_TIMEOUT_CMD="gtimeout 90"
+    else
+        echo "   ⚠️ No timeout/gtimeout on this host — hub refresh runs unbounded."
+    fi
     echo -n "   📦 Refreshing CrowdSec hub (parsers & scenarios)..."
     HUB_EXIT=0
-    HUB_OUTPUT=$(timeout 90 docker exec "$CROWDSEC_ID" sh -c 'cscli hub update && cscli hub upgrade' 2>&1) || HUB_EXIT=$?
+    HUB_OUTPUT=$($HUB_TIMEOUT_CMD docker exec "$CROWDSEC_ID" sh -c 'cscli hub update && cscli hub upgrade' 2>&1) || HUB_EXIT=$?
     if [ "$HUB_EXIT" -ne 0 ]; then
         echo ""
         echo "   ⚠️ Hub refresh skipped: $(echo "$HUB_OUTPUT" | head -n 1)"
@@ -246,13 +258,21 @@ if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
     # We use -f /dev/null to avoid overwriting the local credentials of the crowdsec container itself.
     
     # Settings are loaded natively via mounted /etc/crowdsec/config.yaml.local override
+
+    # Register the Web UI machine BEFORE 'kill -HUP 1' / self-heal: those can
+    # docker-restart the container, and a 'docker exec' against a restarting
+    # container fails silently — leaving the machine deleted but never
+    # re-added (web-ui stuck on HTTP 401 until the next successful boot).
+    docker exec "$CROWDSEC_ID" cscli machines delete "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" > /dev/null 2>&1 || true
+    if ! docker exec -e CROWDSEC_WEB_UI_PASSWORD="${CROWDSEC_WEB_UI_PASSWORD}" "$CROWDSEC_ID" sh -c 'cscli machines add "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" --password "$CROWDSEC_WEB_UI_PASSWORD" -f /dev/null' > /dev/null 2>&1; then
+        echo "   ❌ Failed to register the Web UI LAPI machine — the dashboard would get HTTP 401 against CrowdSec. Check CrowdSec logs."
+        exit 1
+    fi
+
     docker exec "$CROWDSEC_ID" kill -HUP 1 > /dev/null 2>&1 || true
     # SIGHUP can kill the AppSec listener permanently (upstream #4545) while
     # the LAPI healthcheck stays green — probe it and self-heal if needed.
     bash scripts/appsec-self-heal.sh "$CROWDSEC_ID" || true
-
-    docker exec "$CROWDSEC_ID" cscli machines delete "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" > /dev/null 2>&1 || true
-    docker exec -e CROWDSEC_WEB_UI_PASSWORD="${CROWDSEC_WEB_UI_PASSWORD}" "$CROWDSEC_ID" sh -c 'cscli machines add "${CROWDSEC_WEB_UI_USER:-crowdsec-web-ui}" --password "$CROWDSEC_WEB_UI_PASSWORD" -f /dev/null' > /dev/null 2>&1 || true
 
     # =============================================================================
     # PHASE 5: CrowdSec Console Enrollment (Optional)
@@ -338,7 +358,25 @@ done
 
 # Deploy stack containers
 echo "   ⏳ Deploying stack containers:"
-$COMPOSE_CMD $COMPOSE_FILES up -d --remove-orphans
+# A failed 'up -d' can leave containers in 'Created' state (e.g. a transient
+# port-bind failure on traefik). Retry once, then fail loud listing whatever
+# is stuck instead of falling through as a green boot.
+if ! $COMPOSE_CMD $COMPOSE_FILES up -d --remove-orphans; then
+    echo "   ⚠️ 'up -d' failed once — retrying after 5s..."
+    sleep 5
+    if ! $COMPOSE_CMD $COMPOSE_FILES up -d --remove-orphans; then
+        echo "   ❌ Stack deployment failed twice."
+        CREATED_CTR=$(docker ps -aq --filter status=created --filter "label=com.docker.compose.project=$PROJECT_NAME" 2>/dev/null || true)
+        if [ -n "$CREATED_CTR" ]; then
+            echo "      Containers stuck in 'Created' state (never started):"
+            for cid in $CREATED_CTR; do
+                docker inspect --format '        - {{.Name}} (image: {{.Config.Image}})' "$cid" 2>/dev/null || true
+            done
+        fi
+        echo "      Check the error above (port bind, network, volume) and re-run 'make start'."
+        exit 1
+    fi
+fi
 echo "   ✅ Services started successfully."
 
 echo "   🔍 Verifying Core DNS records..."

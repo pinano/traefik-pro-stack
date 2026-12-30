@@ -454,8 +454,18 @@ $COMPOSE_CMD $COMPOSE_FILES config --quiet || echo "   ⚠️ Warning: Config va
 # Routing changes are picked up by Traefik's file watcher automatically.
 # ACME certs for new domains are requested by Traefik when it sees a new
 # router with certResolver=le in the dynamic config.
-$COMPOSE_CMD --progress quiet $COMPOSE_FILES up -d --no-build --no-recreate --remove-orphans > /dev/null
-echo "   ✅ Stack configuration up-to-date."
+UP_ERROR_FILE="$(mktemp)"
+if $COMPOSE_CMD --progress quiet $COMPOSE_FILES up -d --no-build --no-recreate --remove-orphans > /dev/null 2>"$UP_ERROR_FILE"; then
+    echo "   ✅ Stack configuration up-to-date."
+else
+    # There is no 'set -e' here: a bare failure would fall through to the
+    # success banner. Dump the captured compose stderr before aborting.
+    echo "   ❌ Failed to apply stack configuration — compose said:"
+    sed 's/^/      /' "$UP_ERROR_FILE"
+    rm -f "$UP_ERROR_FILE"
+    exit 1
+fi
+rm -f "$UP_ERROR_FILE"
 
 # Re-attach Traefik to every <project>_app network. Compose only wires the
 # networks declared in the compose files, so a (re)created Traefik container
