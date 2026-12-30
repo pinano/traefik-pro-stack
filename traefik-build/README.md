@@ -31,6 +31,8 @@ Compiling the plugin **into the binary** removes yaegi entirely:
 | `dockerfile` | Multi-stage: clones traefik, applies the hook, builds webui + binary |
 | `embedded-plugins/builder.patch` | 5-line hook in `Builder.Build()` — checks the embedded registry **before** any yaegi machinery |
 | `embedded-plugins/embedded-registry.go` | Minimal registry: `crowdsec` only (the key the generated stack config uses) |
+| `embedded-plugins/crowdsec-bouncer/` | Vendored plugin source — upstream `maxlerebourg` v1.8.5, **pristine** (the patch below is applied at build time) |
+| `embedded-plugins/crowdsec-bouncer-state.patch` | Shared client state per middleware: one set of HTTP clients + redis handle + captcha client per captcha key set, instead of one full copy per router attachment (~2700 → ~8 on a 680-domain edge) |
 | `build.sh` | `docker build` wrapper → `local/traefik-compiled:<version>` |
 | `smoke-test/` | Isolated test: plugin registered **without** `experimental.plugins` in the static config |
 
@@ -47,7 +49,32 @@ Based on the **public, auditable** patches of
   dance, or hub-removal. Just upstream traefik + 1 public module.
 
 Nothing hidden: every line of compiled Go is either in this directory or in the
-two upstream repos cited above.
+two upstream repos cited above. Since the plugin source is vendored here, the
+"two upstream repos" clause is even stronger: the exact Go that runs in
+production is in this tree, and the delta against upstream is a single
+reviewable patch file.
+
+### Plugin source patch (shared client state) — why and how to maintain
+
+Traefik instantiates the plugin once per router attachment and per-router
+middlewares are not closed on dynamic reloads (upstream traefik #11119
+family). On a 680-domain edge every reload rebuilt ~2700 full instances —
+each with its own LAPI/Redis HTTP clients and TLS transports — leaking
+~150-175 MiB per reload until the OOM kill (incident 2026-12-30: 35+ OOM
+kills in 50 minutes).
+
+`crowdsec-bouncer-state.patch` makes instances of the same middleware name
+share one `sharedClientState` (keyed by name + sha256 of the resolved
+config): one captcha key set = one state; a config change (pinned-IP
+refresh) rebuilds it. The stream/metrics tickers were already package-level
+singletons upstream — the patch extends the same idea to the clients.
+
+To bump the plugin version: replace `embedded-plugins/crowdsec-bouncer/`
+with the new upstream tag, re-apply the same changes (or regenerate the
+patch with `diff -ruN` against the pristine copy), run the plugin suite
+(`go vet ./... && go test ./...` inside `golang:<GO_VERSION>-alpine`), and
+bump `PLUGIN_CROWDSEC_VERSION` in `versions.conf` **together with**
+`traefik.yaml.template`.
 
 ## Portability (macOS / Debian / Ubuntu / Arch · arm64 / x86_64)
 

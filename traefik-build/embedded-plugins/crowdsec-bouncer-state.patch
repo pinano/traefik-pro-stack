@@ -1,0 +1,326 @@
+diff -ruN a/bouncer.go b/bouncer.go
+--- a/bouncer.go	2026-12-30 23:16:03.911863348 +0100
++++ b/bouncer.go	2026-12-30 23:16:03.920181073 +0100
+@@ -5,7 +5,9 @@
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/sha256"
+ 	"crypto/tls"
++	"encoding/hex"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+@@ -15,6 +17,7 @@
+ 	"net/url"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"sync/atomic"
+ 	"text/template"
+ 	"time"
+@@ -80,6 +83,95 @@
+ 	blockedRequests         int64
+ )
+ 
++// sharedClientState holds the expensive per-middleware resources: the two HTTP
++// clients with their TLS transports, the redis/local cache client and the
++// captcha client.
++//
++// Traefik instantiates the plugin once per router attachment — 2700+
++// middlewares on a large configuration — and per-router middlewares are not
++// closed on dynamic reloads (upstream traefik #11119 family), so per-instance
++// state accumulated ~150-175 MiB per reload on a 680-domain edge.
++type sharedClientState struct {
++	httpClient       *http.Client
++	httpAppsecClient *http.Client
++	cacheClient      *cache.Client
++	captchaClient    *captcha.Client
++}
++
++//nolint:gochecknoglobals
++var sharedStates sync.Map // "<middleware name>|<sha256(resolved config)>" -> *sharedClientState
++
++// sharedStateKey identifies a client state by middleware name and resolved
++// configuration. The name keeps distinct middlewares independent even if they
++// happen to marshal identically; the config hash rebuilds the state when the
++// resolved values change (e.g. pinned CrowdSec/Redis IPs after a container
++// recreate).
++func sharedStateKey(name string, config *configuration.Config) (string, error) {
++	configJSON, err := json.Marshal(config)
++	if err != nil {
++		return "", err
++	}
++	sum := sha256.Sum256(configJSON)
++	return name + "|" + hex.EncodeToString(sum[:]), nil
++}
++
++// newSharedClientState builds the resources every instance would otherwise
++// duplicate. Called at most once per (middleware name, resolved config).
++func newSharedClientState(config *configuration.Config, log *slog.Logger, tlsConfig, tlsAppsecConfig *tls.Config) (*sharedClientState, error) {
++	state := &sharedClientState{
++		httpClient: &http.Client{
++			Transport: &http.Transport{
++				MaxIdleConns:        10,
++				MaxIdleConnsPerHost: 10,
++				IdleConnTimeout:     30 * time.Second,
++				TLSClientConfig:     tlsConfig,
++			},
++			Timeout: time.Duration(config.HTTPTimeoutSeconds) * time.Second,
++		},
++		httpAppsecClient: &http.Client{
++			Transport: &http.Transport{
++				MaxIdleConns:        10,
++				MaxIdleConnsPerHost: 10,
++				IdleConnTimeout:     30 * time.Second,
++				TLSClientConfig:     tlsAppsecConfig,
++			},
++			Timeout: configuration.GetAppsecTimeout(config),
++		},
++		cacheClient:   &cache.Client{},
++		captchaClient: &captcha.Client{},
++	}
++	state.cacheClient.New(
++		log,
++		config.RedisCacheEnabled,
++		config.RedisCacheHost,
++		config.RedisCacheReadHosts,
++		config.RedisCachePassword,
++		config.RedisCacheDatabase,
++	)
++	if err := state.captchaClient.New(
++		log,
++		state.cacheClient,
++		&http.Client{
++			Transport: &http.Transport{MaxIdleConns: 10, MaxIdleConnsPerHost: 10, IdleConnTimeout: 30 * time.Second},
++			Timeout:   time.Duration(config.HTTPTimeoutSeconds) * time.Second,
++		},
++		config.CaptchaProvider,
++		config.CaptchaCustomJsURL,
++		config.CaptchaCustomKey,
++		config.CaptchaCustomResponse,
++		config.CaptchaCustomValidateURL,
++		config.CaptchaSiteKey,
++		config.CaptchaSecretKey,
++		config.RemediationHeadersCustomName,
++		config.CaptchaFilePath,
++		config.CaptchaGracePeriodSeconds,
++	); err != nil {
++		log.Error("CaptchaClient not valid " + err.Error())
++		return nil, err
++	}
++	return state, nil
++}
++
+ // CreateConfig creates the default plugin configuration.
+ func CreateConfig() *configuration.Config {
+ 	return configuration.New()
+@@ -219,6 +311,33 @@
+ 		banTemplate, banTemplateContentType, _ = configuration.GetTemplate(config.BanFilePath)
+ 	}
+ 
++	// Resolve the remaining variables BEFORE hashing so the state key covers
++	// exactly the values the clients will use.
++	config.RedisCachePassword, _ = configuration.GetVariable(config, "RedisCachePassword")
++	config.CaptchaSiteKey, _ = configuration.GetVariable(config, "CaptchaSiteKey")
++	config.CaptchaSecretKey, _ = configuration.GetVariable(config, "CaptchaSecretKey")
++	stateKey, err := sharedStateKey(name, config)
++	if err != nil {
++		log.Debug("New:sharedStateKey " + err.Error() + " — falling back to per-instance client state")
++		stateKey = ""
++	}
++	var state *sharedClientState
++	if stateKey != "" {
++		if cached, ok := sharedStates.Load(stateKey); ok {
++			state = cached.(*sharedClientState)
++			log.Debug("New:reusing shared client state name:" + name)
++		}
++	}
++	if state == nil {
++		state, err = newSharedClientState(config, log, tlsConfig, tlsAppsecConfig)
++		if err != nil {
++			return nil, err
++		}
++		if stateKey != "" {
++			sharedStates.LoadOrStore(stateKey, state)
++		}
++	}
++
+ 	bouncer := &Bouncer{
+ 		next:     next,
+ 		name:     name,
+@@ -263,59 +382,10 @@
+ 		clientPoolStrategy: &ip.PoolStrategy{
+ 			Checker: clientChecker,
+ 		},
+-		httpClient: &http.Client{
+-			Transport: &http.Transport{
+-				MaxIdleConns:        10,
+-				MaxIdleConnsPerHost: 10,
+-				IdleConnTimeout:     30 * time.Second,
+-				TLSClientConfig:     tlsConfig,
+-			},
+-			Timeout: time.Duration(config.HTTPTimeoutSeconds) * time.Second,
+-		},
+-		httpAppsecClient: &http.Client{
+-			Transport: &http.Transport{
+-				MaxIdleConns:        10,
+-				MaxIdleConnsPerHost: 10,
+-				IdleConnTimeout:     30 * time.Second,
+-				TLSClientConfig:     tlsAppsecConfig,
+-			},
+-			Timeout: configuration.GetAppsecTimeout(config),
+-		},
+-		cacheClient:   &cache.Client{},
+-		captchaClient: &captcha.Client{},
+-	}
+-	config.RedisCachePassword, _ = configuration.GetVariable(config, "RedisCachePassword")
+-	bouncer.cacheClient.New(
+-		log,
+-		config.RedisCacheEnabled,
+-		config.RedisCacheHost,
+-		config.RedisCacheReadHosts,
+-		config.RedisCachePassword,
+-		config.RedisCacheDatabase,
+-	)
+-	config.CaptchaSiteKey, _ = configuration.GetVariable(config, "CaptchaSiteKey")
+-	config.CaptchaSecretKey, _ = configuration.GetVariable(config, "CaptchaSecretKey")
+-	err = bouncer.captchaClient.New(
+-		log,
+-		bouncer.cacheClient,
+-		&http.Client{
+-			Transport: &http.Transport{MaxIdleConns: 10, MaxIdleConnsPerHost: 10, IdleConnTimeout: 30 * time.Second},
+-			Timeout:   time.Duration(config.HTTPTimeoutSeconds) * time.Second,
+-		},
+-		config.CaptchaProvider,
+-		config.CaptchaCustomJsURL,
+-		config.CaptchaCustomKey,
+-		config.CaptchaCustomResponse,
+-		config.CaptchaCustomValidateURL,
+-		config.CaptchaSiteKey,
+-		config.CaptchaSecretKey,
+-		config.RemediationHeadersCustomName,
+-		config.CaptchaFilePath,
+-		config.CaptchaGracePeriodSeconds,
+-	)
+-	if err != nil {
+-		log.Error("CaptchaClient not valid " + err.Error())
+-		return nil, err
++		httpClient:       state.httpClient,
++		httpAppsecClient: state.httpAppsecClient,
++		cacheClient:      state.cacheClient,
++		captchaClient:    state.captchaClient,
+ 	}
+ 	if config.CrowdsecMode == configuration.AppsecMode {
+ 		return bouncer, nil
+diff -ruN a/bouncer_sharedstate_test.go b/bouncer_sharedstate_test.go
+--- a/bouncer_sharedstate_test.go	1970-01-01 01:00:00.000000000 +0100
++++ b/bouncer_sharedstate_test.go	2026-12-30 23:16:03.927829115 +0100
+@@ -0,0 +1,107 @@
++package crowdsec_bouncer_traefik_plugin //nolint:revive,stylecheck
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"testing"
++)
++
++// cacheClientPointer extracts the cache.Client pointer from the concrete
++// *Bouncer behind the http.Handler returned by New. The Bouncer fields are
++// unexported, so the shared-state assertion needs reflection.
++func cacheClientPointer(t *testing.T, handler http.Handler) uintptr {
++	t.Helper()
++	value := reflect.ValueOf(handler).Elem().FieldByName("cacheClient")
++	if !value.IsValid() || value.Kind() != reflect.Ptr {
++		t.Fatal("New() did not return a *Bouncer with a cacheClient pointer field")
++	}
++	return value.Pointer()
++}
++
++// TestNewSharesClientState asserts that repeated instantiation of the same
++// middleware name (what Traefik does once per router attachment — thousands
++// of times on large configurations) reuses one shared client state, while a
++// different middleware name gets its own.
++func TestNewSharesClientState(t *testing.T) {
++	ctx := context.Background()
++	next := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {})
++
++	cfg := CreateConfig()
++	cfg.CrowdsecLapiKey = "test"
++
++	first, err := New(ctx, next, cfg, "shared-state-test")
++	if err != nil {
++		t.Fatal(err)
++	}
++	second, err := New(ctx, next, cfg, "shared-state-test")
++	if err != nil {
++		t.Fatal(err)
++	}
++	third, err := New(ctx, next, cfg, "shared-state-test-other-name")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	if cacheClientPointer(t, first) != cacheClientPointer(t, second) {
++		t.Error("same middleware name must share the client state (cache client)")
++	}
++	if cacheClientPointer(t, first) == cacheClientPointer(t, third) {
++		t.Error("different middleware names must not share the client state")
++	}
++}
++
++// TestSharedStateKeyStableAndDistinct asserts the state key is deterministic
++// for identical resolved configurations and differs on name or config change.
++func TestSharedStateKeyStableAndDistinct(t *testing.T) {
++	cfg := CreateConfig()
++	cfg.CrowdsecLapiKey = "test"
++
++	keyOne, err := sharedStateKey("name-a", cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	keyTwo, err := sharedStateKey("name-a", cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if keyOne != keyTwo {
++		t.Error("sharedStateKey must be deterministic for identical configs")
++	}
++
++	keyOtherName, err := sharedStateKey("name-b", cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if keyOne == keyOtherName {
++		t.Error("sharedStateKey must differ per middleware name")
++	}
++
++	cfg.CrowdsecLapiKey = "rotated"
++	keyRotated, err := sharedStateKey("name-a", cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if keyOne == keyRotated {
++		t.Error("sharedStateKey must differ when the resolved config changes")
++	}
++}
++
++// TestNewSmoke asserts a standard instantiation still serves requests through
++// the middleware chain after the shared-state refactor.
++func TestNewSmoke(t *testing.T) {
++	cfg := CreateConfig()
++	cfg.CrowdsecLapiKey = "test"
++
++	handler, err := New(context.Background(), http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}), cfg, "smoke-test")
++	if err != nil {
++		t.Fatal(err)
++	}
++	recorder := httptest.NewRecorder()
++	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://localhost", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	handler.ServeHTTP(recorder, request)
++}

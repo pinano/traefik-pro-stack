@@ -55,9 +55,20 @@ RUN set -eux; \
 
 # Add the plugin module at the pinned version (the same module+version the
 # yaegi runtime downloads today; keep in sync with traefik.yaml.template).
+# The module source is vendored in this repo and patched for shared client
+# state (crowdsec-bouncer-state.patch): Traefik instantiates the plugin once
+# per router attachment and per-router middlewares are not closed on dynamic
+# reloads (upstream #11119 family), so on a 680-domain edge each reload
+# leaked ~150-175 MiB across ~2700 instances. The patch makes instances of
+# the same middleware share one set of clients (one per captcha key set).
 RUN set -eux; \
+    cp -r /tmp/embedded-plugins/crowdsec-bouncer /src/crowdsec-bouncer-plugin && \
+    cd /src/crowdsec-bouncer-plugin && \
+    patch --dry-run -p1 < /tmp/embedded-plugins/crowdsec-bouncer-state.patch && \
+    patch -p1 < /tmp/embedded-plugins/crowdsec-bouncer-state.patch && \
+    cd /build/traefik && \
     go mod edit -require="${PLUGIN_CROWDSEC_REPO}@${PLUGIN_CROWDSEC_VERSION}" && \
-    go mod download && \
+    go mod edit -replace="${PLUGIN_CROWDSEC_REPO}=/src/crowdsec-bouncer-plugin" && \
     go mod tidy
 
 # WebUI MUST be built before the binary (embedded via go:embed).
