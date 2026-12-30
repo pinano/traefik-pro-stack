@@ -433,10 +433,24 @@ $ct"
         captcha_sets=$(awk -F, '{ line=$0; sub(/^[ \t]+/, "", line); if (line !~ /^#/ && NF>=4 && $1 != "") print $2","$3","$4 }' config/crowdsec/captcha_keys.csv 2>/dev/null | sort -u | wc -l)
         expected=2
         if [ "$captcha_sets" -gt 1 ]; then expected=$((2 * captcha_sets + 2)); fi
-        api=$(docker run --rm --name "audit-curl-$$" --label DCB-Notifications=none --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 10 http://127.0.0.1:8080/api/http/middlewares 2>/dev/null)
+        # The runtime API of a large edge is a multi-MB JSON document AND it is
+        # paginated (defaultPerPage=100, alphabetical — upstream pkg/api), so an
+        # unparametered fetch returns only the first page: crowdsec-check may
+        # not even be on it. A fetch cut short by --max-time under load used to
+        # surface as a false "invariant broken" FAIL (2026-12-30). Ask for the
+        # whole list in one page, require a COMPLETE body (JSON array ends with
+        # ']') and retry once before giving up.
+        api=""
+        for attempt in 1 2; do
+            api=$(docker run --rm --name "audit-curl-$$-$attempt" --label DCB-Notifications=none --network "container:$TRAEFIK_CT" curlimages/curl:latest -s --max-time 30 "http://127.0.0.1:8080/api/http/middlewares?per_page=10000" 2>/dev/null)
+            case "$api" in
+                *\]) break ;;
+                *) api="" ;;
+            esac
+        done
         if [ -z "$api" ]; then
             ct_name=$(docker inspect --format '{{.Name}}' "$TRAEFIK_CT" 2>/dev/null | tr -d '/')
-            bad "Bouncer middleware invariant unverifiable — Traefik API returned nothing via container ${ct_name:-$TRAEFIK_CT} (curl image pull failed? API entrypoint disabled?)"
+            bad "Bouncer middleware invariant unverifiable — Traefik API response empty/incomplete via container ${ct_name:-$TRAEFIK_CT} after 2 attempts (timeout on a large edge? curl image pull failed? API entrypoint disabled?)"
         else
             cs=$(echo "$api" | grep -o '"name":"crowdsec-check[^"]*"' | sort -u)
             cs_count=$(echo "$cs" | wc -l)
