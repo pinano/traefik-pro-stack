@@ -1,3 +1,22 @@
+## v2026.12.30.1 (2026-12-30)
+
+- fix(watchdog): track check scripts as executable (479375a)
+- fix(audit): fetch the full middleware list in bouncer invariant check (9a67514)
+- docs(pending): correct canary success metrics — state reuse in logs, RSS flat (65a7633)
+- fix(build): create /src before copying the vendored plugin into the builder (2ba31a7)
+- docs(pending): Track 2 implemented — bouncer shared client state in compiled edge (5f460b0)
+- fix(edge): share bouncer client state per middleware to stop reload leak (4a7c257)
+- bump redis_exporter to v1.101.1-alpine (c153792)
+- fix(watchdog): derive alert host-name trimming from the deployment domain (40fb8f9)
+- docs: drop host-specific names from comments and study notes (11935e1)
+- docs(pending): Phase C2 negative on host-a — study state after three null phases (8cae983)
+- feat(debug): live mode for the leak canary (Phase C2) (eb559ce)
+- feat(debug): traffic mode for the leak canary (Phase C-lite) (b81afb2)
+- feat(debug): leak-confirmation canary harness for the ACME OOM study (bea0deb)
+- fix(crowdsec): make COLLECTIONS coherent with acquis.yaml on disk (ef87d42)
+- feat(watchdog): crash-loop detector bypasses the 24h alert cooldown (54f07ef)
+- feat(edge): TRAEFIK_MEM_LIMIT knob — per-host traefik memory ceiling (36d1974)
+
 ## v2026.12.30 (2026-12-30)
 
 - feat(grafana): Backend5xxSpike alert — absolute per-domain 5xx count from Loki (964d43a)
