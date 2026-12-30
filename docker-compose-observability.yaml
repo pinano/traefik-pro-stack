@@ -214,7 +214,7 @@ services:
   #  REDIS EXPORTER (Metrics for Prometheus)
   # ===========================
   redis-exporter:
-    image: oliver006/redis_exporter:v1.100.0-alpine
+    image: oliver006/redis_exporter:v1.101.1-alpine
     restart: unless-stopped
     environment:
       - REDIS_ADDR=redis:6379
