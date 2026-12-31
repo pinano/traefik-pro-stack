@@ -521,7 +521,15 @@ async function saveChanges() {
             body: JSON.stringify(payload)
         });
 
-        const result = await response.json();
+        const result = await parseJsonSafe(response);
+
+        // Session/CSRF expired or dashboard restarting: the save did not
+        // happen — explicit notice instead of falling into row validation
+        // against a body that may not even be JSON.
+        if (showSaveFailureToast(response)) {
+            saveBtn.disabled = false;
+            return;
+        }
         if (!response.ok) {
             // Apply server-side errors to rows/inputs
             if (result.errors && result.errors.length > 0) {

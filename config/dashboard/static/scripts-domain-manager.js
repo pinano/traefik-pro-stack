@@ -958,7 +958,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     updateDeployUI(actionRequired);
                 }
             } else {
-                const result = await response.json().catch(() => null);
+                const result = await parseJsonSafe(response);
+
+                // Expired session/CSRF or a dashboard mid-restart: the save
+                // did not happen — say so explicitly instead of a generic
+                // auto-dismissing "Error saving changes".
+                if (showSaveFailureToast(response)) {
+                    saveBtn.disabled = false;
+                    return;
+                }
                 const details = (result && result.errors) || [];
 
                 // Map per-row server errors (e.g. "[bad-domain.com] Invalid ...")

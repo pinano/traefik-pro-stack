@@ -51,12 +51,20 @@ def check_csrf():
     # NOTE: the login POST is NOT exempt anymore — it validates the token
     # seeded by the login form (login CSRF). GET requests are never checked.
     if request.method == "POST":
+        # This hook runs before login_required: a session that expired while
+        # the page stayed open must answer 401 (ask for re-login), not fall
+        # through to the misleading 403 CSRF below.
+        if not session.get('logged_in') and request.path.startswith('/dm-api/'):
+            return jsonify({'error': 'Unauthorized', 'message': 'Authentication required'}), 401
         token = (
             request.headers.get('X-CSRFToken')
             or request.form.get('csrf_token')
         )
         if not token or token != session.get('csrf_token'):
-            return jsonify({'error': 'CSRF token missing or invalid'}), 403
+            return jsonify({
+                'error': 'CSRF token missing or invalid',
+                'message': 'Security token expired — reload the page and try again.'
+            }), 403
 
     # NOTE (audit M9): the legacy query-string CSRF check for the restart/
     # apply SSE endpoints was removed — those endpoints are POST-only now and

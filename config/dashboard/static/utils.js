@@ -68,6 +68,60 @@ function showToast(message, type = 'info', persistent = false, details = []) {
     }
 }
 
+/** Await response.json() without throwing on non-JSON bodies (HTML error
+ * pages from a restarting dashboard, empty 502 responses, ...). */
+async function parseJsonSafe(response) {
+    try {
+        return await response.json();
+    } catch {
+        return null;
+    }
+}
+
+/** Human-readable message for an API error status. */
+function httpErrorMessage(response, fallback) {
+    if (response.status === 401) return 'Session expired. Please reload the page and sign in again.';
+    if (response.status === 403) return 'Security token expired (403). Please reload the page and try again.';
+    if (response.status === 429) return 'Rate limit exceeded (429). Please wait a few seconds and retry.';
+    return fallback || `Server returned HTTP ${response.status}.`;
+}
+
+/** Shared handler for save-action failures where the request provably was
+ * NOT applied: an expired session/token (401/403 — persistent toast, no
+ * silent retry will fix it) or a dashboard that is restarting (502-504,
+ * answers HTML instead of JSON — transient, auto-dismissed). Returns true
+ * when the response was handled. */
+function showSaveFailureToast(response) {
+    if (response.status === 401 || response.status === 403) {
+        showToast(httpErrorMessage(response), 'danger', true);
+        return true;
+    }
+    if (response.status >= 502 && response.status <= 504) {
+        showToast('Dashboard is restarting — changes were not applied. Please retry in a few seconds.', 'danger');
+        return true;
+    }
+    return false;
+}
+
+/** Expired-session probe: when a tab regains focus, verify the session at
+ * most every 30s so the user learns about an expired session before editing.
+ * utils.js is not included on the login page, but guard the path anyway. */
+let lastAuthCheckAt = 0;
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (window.location.pathname.startsWith('/login')) return;
+    const now = Date.now();
+    if (now - lastAuthCheckAt < 30000) return;
+    lastAuthCheckAt = now;
+    fetch('/auth-check', { credentials: 'same-origin' })
+        .then(resp => {
+            if (resp.status === 401) {
+                showToast('Session expired. Please reload the page and sign in again.', 'danger', true);
+            }
+        })
+        .catch(() => { /* unreachable or offline: nothing to do */ });
+});
+
 /** Sanitize domain payload for API */
 function getCleanPayload(domainObj) {
     return {
@@ -173,6 +227,23 @@ function initiateStream(streamUrl, modalTitle, successMsg) {
         credentials: 'same-origin'
     })
     .then(response => {
+        if (response.status === 401 || response.status === 403) {
+            // Expired session/CSRF: explain it in the stream window instead
+            // of the generic "connection closed" reassurance.
+            finished = true;
+            if (logContainer) logContainer.textContent += `\n🔒 ${httpErrorMessage(response)}\n`;
+            showToast(httpErrorMessage(response), 'danger', true);
+            if (closeModalBtn) closeModalBtn.style.display = 'block';
+            return;
+        }
+        if (response.status >= 502 && response.status <= 504) {
+            // The dashboard is restarting behind the edge: the stream will
+            // not start now, but the operation may be retried safely.
+            finished = true;
+            if (logContainer) logContainer.textContent += '\n⏳ Dashboard is restarting — the request did not run. Please retry in a few seconds.\n';
+            if (closeModalBtn) closeModalBtn.style.display = 'block';
+            return;
+        }
         if (!response.ok || !response.body) {
             throw new Error('Stream request failed: ' + response.status);
         }

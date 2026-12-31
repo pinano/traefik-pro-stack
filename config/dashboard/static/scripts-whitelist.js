@@ -167,20 +167,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
-async function parseJsonSafe(response) {
-    try {
-        return await response.json();
-    } catch {
-        return null;
-    }
-}
-
-function httpErrorMessage(response, fallback) {
-    if (response.status === 401) return 'Session expired. Please reload the page and sign in again.';
-    if (response.status === 403) return 'Security token expired (403). Please reload the page and try again.';
-    if (response.status === 429) return 'Rate limit exceeded (429). Please wait a few seconds and retry.';
-    return fallback || `Server returned HTTP ${response.status}.`;
-}
+// NOTE: parseJsonSafe/httpErrorMessage live in utils.js (shared across all
+// dashboard pages) and are intentionally not redefined here.
 
 async function loadWhitelist() {
     try {

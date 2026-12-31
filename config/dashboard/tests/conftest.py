@@ -71,5 +71,14 @@ def dashboard_client():
 
 
 @pytest.fixture
+def unauthenticated_client():
+    """Flask test client with NO session (expired or absent login)."""
+    from app import app
+
+    app.config['TESTING'] = True
+    return app.test_client()
+
+
+@pytest.fixture
 def csrf_header():
     return {'X-CSRFToken': TEST_CSRF_TOKEN}

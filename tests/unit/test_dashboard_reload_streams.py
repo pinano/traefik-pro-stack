@@ -241,6 +241,9 @@ def test_soft_restart_stream_sse_auth_csrf_and_secret_redaction(tmp_path):
     unauth = api_mod.restart_stream()
     assert isinstance(unauth, tuple) and unauth[1] == 401
 
+    # Authenticated so the CSRF branch is reached — an unauthenticated POST
+    # now short-circuits with 401 before the CSRF check.
+    session_store["logged_in"] = True
     session_store["csrf_token"] = "tok-abc"
     flask.request.endpoint = "api.restart_stream"
     flask.request.headers = {}

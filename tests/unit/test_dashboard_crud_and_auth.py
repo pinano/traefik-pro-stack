@@ -273,6 +273,9 @@ def test_auth_csrf_login_required_and_open_redirect_protection(tmp_path):
     _, auth_mod, _, flask, session_store, unpack = _load_dashboard_modules(tmp_path)
 
     # 1. CSRF blocks POST without valid token, allows matching token
+    # (authenticated session — an unauthenticated POST short-circuits with
+    # 401 before the CSRF check)
+    session_store["logged_in"] = True
     session_store["csrf_token"] = "valid-csrf-token"
     flask.request.endpoint = "api.api_whitelist"
     flask.request.method = "POST"
