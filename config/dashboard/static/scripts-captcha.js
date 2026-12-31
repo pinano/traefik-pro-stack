@@ -531,8 +531,9 @@ async function saveChanges() {
             return;
         }
         if (!response.ok) {
-            // Apply server-side errors to rows/inputs
-            if (result.errors && result.errors.length > 0) {
+            // Apply server-side errors to rows/inputs (body may be null when
+            // the server answered non-JSON — e.g. an HTML 500 page)
+            if (result && result.errors && result.errors.length > 0) {
                 result.errors.forEach(err => {
                     // Match pattern like "[domain] error description"
                     const match = err.match(/^\[([^\]]+)\]\s*(.*)$/);
@@ -568,7 +569,7 @@ async function saveChanges() {
             }
 
             // Apply duplicate domain errors if returned
-            if (result.duplicates && result.duplicates.length > 0) {
+            if (result && result.duplicates && result.duplicates.length > 0) {
                 result.duplicates.forEach(domain => {
                     const matchedRows = currentData.filter(r => (r.root_domain || '').trim().toLowerCase() === domain.trim().toLowerCase());
                     matchedRows.forEach(row => {
@@ -582,12 +583,12 @@ async function saveChanges() {
                 });
             }
 
-            showToast(result.message || 'Failed to save changes', 'danger', true, result.errors || []);
+            showToast((result && result.message) || 'Failed to save changes', 'danger', true, (result && result.errors) || []);
             saveBtn.disabled = false;
             return;
         }
 
-        if (result.warnings && result.warnings.length > 0) {
+        if (result && result.warnings && result.warnings.length > 0) {
             showToast('Changes saved with warnings. Please review the connection issues below.', 'warning', true, result.warnings);
         } else {
             showToast('Changes saved successfully. The system is ready to apply configurations.', 'success');

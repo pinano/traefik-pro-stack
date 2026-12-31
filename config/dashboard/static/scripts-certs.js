@@ -160,9 +160,10 @@ function initPrune() {
         pruneBtn.disabled = true;
         try {
             const resp = await requestPrune({ dry_run: true });
-            const body = await resp.json();
-            if (!resp.ok) {
-                showToast(body.message || 'Prune preview failed.', 'danger', true);
+            const body = await parseJsonSafe(resp);
+            if (showSaveFailureToast(resp)) return;
+            if (!resp.ok || !body) {
+                showToast((body && body.message) || 'Prune preview failed.', 'danger', true);
                 return;
             }
             if (!body.removals || body.removals.length === 0) {
@@ -192,9 +193,10 @@ function initPrune() {
                 dry_run: false,
                 safe: lastPreviewTraefikRunning
             });
-            const body = await resp.json();
-            if (!resp.ok) {
-                showToast(body.message || 'Prune failed.', 'danger', true);
+            const body = await parseJsonSafe(resp);
+            if (showSaveFailureToast(resp)) return;
+            if (!resp.ok || !body) {
+                showToast((body && body.message) || 'Prune failed.', 'danger', true);
                 return;
             }
             const details = body.backup_path ? [`📦 Backup: ${body.backup_path}`] : [];
