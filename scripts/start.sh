@@ -49,11 +49,16 @@ if [ ! -w "$LOCK_BASE" ]; then
 fi
 LOCKFILE="${LOCK_BASE}/stack-restart.lock"
 if command -v flock >/dev/null 2>&1; then
-    if ! touch "$LOCKFILE" 2>/dev/null; then
-        echo "❌ Cannot create lock file at $LOCKFILE (permission denied?). Aborting."
+    # Debian 13 enables fs.protected_regular=2: O_CREAT on an existing
+    # foreign-owned file in a sticky world-writable dir (/run/lock) is denied
+    # even for root. Create the lock best-effort, then flock it read-only —
+    # flock(2) only needs a valid descriptor, never write access.
+    touch "$LOCKFILE" 2>/dev/null || true
+    if [ ! -r "$LOCKFILE" ]; then
+        echo "❌ Cannot open lock file at $LOCKFILE (permission denied?). Aborting."
         exit 1
     fi
-    exec 200>"$LOCKFILE"
+    exec 200<"$LOCKFILE"
     if ! flock -n 200; then
         echo "⚠️ Another stack start/restart is already running. Skipping concurrent execution (exit 75)."
         exit 75

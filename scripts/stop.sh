@@ -61,11 +61,13 @@ if [ ! -w "$LOCK_BASE" ]; then
     mkdir -p "$LOCK_BASE" 2>/dev/null || true
 fi
 if command -v flock >/dev/null 2>&1; then
-    if ! touch "${LOCK_BASE}/stack-restart.lock" 2>/dev/null; then
-        echo "❌ Cannot create lock file at ${LOCK_BASE}/stack-restart.lock (permission denied?). Aborting."
+    # See start.sh: best-effort create + read-only flock (fs.protected_regular).
+    touch "${LOCK_BASE}/stack-restart.lock" 2>/dev/null || true
+    if [ ! -r "${LOCK_BASE}/stack-restart.lock" ]; then
+        echo "❌ Cannot open lock file at ${LOCK_BASE}/stack-restart.lock (permission denied?). Aborting."
         exit 1
     fi
-    exec 200>"${LOCK_BASE}/stack-restart.lock"
+    exec 200<"${LOCK_BASE}/stack-restart.lock"
     if ! flock -n 200; then
         echo "⚠️ Another stack operation (start/restart/stop) is already running. Skipping concurrent stop (exit 75)."
         exit 75

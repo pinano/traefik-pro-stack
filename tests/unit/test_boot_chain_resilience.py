@@ -62,9 +62,12 @@ def test_boot_hub_refresh_survives_missing_timeout():
         "the hub refresh must not hardcode GNU timeout"
 
 
-def test_stop_aborts_when_lockfile_unwritable():
-    """An unwritable lockfile must abort (exit 1), matching start.sh: running
+def test_stop_aborts_when_lockfile_unopenable():
+    """An unopenable lockfile must abort (exit 1), matching start.sh: running
     without the stack mutex invites concurrent stack operations."""
     content = _read(STOP_SCRIPT)
-    assert 'if ! touch "${LOCK_BASE}/stack-restart.lock" 2>/dev/null; then' in content
-    assert "Cannot create lock file" in content
+    # fs.protected_regular=2 (Debian 13): the lock is created best-effort and
+    # flocked read-only (see start.sh); only an unreadable/uncreatable file aborts.
+    assert 'touch "${LOCK_BASE}/stack-restart.lock" 2>/dev/null || true' in content
+    assert 'exec 200<"${LOCK_BASE}/stack-restart.lock"' in content
+    assert "Cannot open lock file" in content

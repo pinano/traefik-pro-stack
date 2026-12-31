@@ -347,7 +347,15 @@ def _acquire_restart_lock(timeout_sec=5.0):
             lock_dir = os.path.dirname(path)
             if lock_dir:
                 os.makedirs(lock_dir, exist_ok=True)
-            lock_fd = open(path, 'a+')
+            try:
+                # fs.protected_regular=2 (Debian 13) denies O_CREAT on an
+                # existing foreign-owned file in a sticky world-writable dir
+                # (/run/lock) even for root; flock(2) only needs a valid
+                # descriptor, so fall back to read-only instead of letting
+                # the candidate be skipped.
+                lock_fd = open(path, 'a+')
+            except PermissionError:
+                lock_fd = open(path, 'r')
             break
         except OSError:
             lock_fd = None
