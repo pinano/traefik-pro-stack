@@ -197,6 +197,7 @@ FAILED_REASONS=""  # Parallel list of failure reasons
 # First pass: Read domains from CSV and check each one
 echo ""
 echo "📋 First pass: Initial DNS check..."
+CHECKED_DOMAINS=" "
 while IFS=, read -r domain redir svc anubis_sub rest || [ -n "$domain" ]; do
     # Skip empty lines and comments
     domain=$(echo "$domain" | xargs)
@@ -204,15 +205,24 @@ while IFS=, read -r domain redir svc anubis_sub rest || [ -n "$domain" ]; do
         ""|"#"*) continue ;;
     esac
 
-    TOTAL=$((TOTAL + 1))
-    verify_dns_for_domain "$domain"
+    # Many rows often share the same SSO subdomain (e.g. auth.<root>):
+    # check each domain once, not once per CSV row.
+    case "$CHECKED_DOMAINS" in *" $domain "*) ;; *)
+        CHECKED_DOMAINS="$CHECKED_DOMAINS$domain "
+        TOTAL=$((TOTAL + 1))
+        verify_dns_for_domain "$domain"
+    ;; esac
 
     # Check for Anubis subdomain if configured
     anubis_sub=$(echo "$anubis_sub" | xargs)
     if [ -n "$anubis_sub" ]; then
         root_dom=$(get_root_domain "$domain")
-        TOTAL=$((TOTAL + 1))
-        verify_dns_for_domain "${anubis_sub}.${root_dom}"
+        subdomain="${anubis_sub}.${root_dom}"
+        case "$CHECKED_DOMAINS" in *" $subdomain "*) ;; *)
+            CHECKED_DOMAINS="$CHECKED_DOMAINS$subdomain "
+            TOTAL=$((TOTAL + 1))
+            verify_dns_for_domain "$subdomain"
+        ;; esac
     fi
 done < "$DOMAINS_FILE"
 
