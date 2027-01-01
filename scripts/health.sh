@@ -11,11 +11,11 @@ if [ -f .env ]; then
     set +a
 fi
 
-CROWDSEC_ENABLE_VAL=$(printf '%s' "${CROWDSEC_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-[ -z "$CROWDSEC_ENABLE_VAL" ] && CROWDSEC_ENABLE_VAL="true"
+CROWDSEC_ENABLED_VAL=$(printf '%s' "${CROWDSEC_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+[ -z "$CROWDSEC_ENABLED_VAL" ] && CROWDSEC_ENABLED_VAL="true"
 
 source scripts/compose-files.sh
-if [ "$CROWDSEC_ENABLE_VAL" != "false" ]; then
+if [ "$CROWDSEC_ENABLED_VAL" != "false" ]; then
     DOCKER_COMPOSE="docker compose -p ${PROJECT_NAME:-stack} --profile crowdsec $COMPOSE_FILES"
 else
     DOCKER_COMPOSE="docker compose -p ${PROJECT_NAME:-stack} $COMPOSE_FILES"
@@ -77,9 +77,9 @@ check_container "docker-socket-proxy-dashboard" "nc -z 127.0.0.1 2375"
 check_container "traefik" "traefik healthcheck"
 check_container "error-pages" "wget --spider --quiet http://127.0.0.1:8080/healthz"
 
-if [ "$CROWDSEC_ENABLE_VAL" != "false" ]; then
+if [ "$CROWDSEC_ENABLED_VAL" != "false" ]; then
     check_container "crowdsec" "cscli lapi status"
-    if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
+    if [ "${CROWDSEC_APPSEC_ENABLED:-true}" != "false" ]; then
         # The key is piped via stdin (read inside the container) so it never
         # appears in the process argv (ps) of the compose exec client.
         APPSEC_OUT=$(printf '%s\n' "${WATCHDOG_APPSEC_API_KEY:-}" | $DOCKER_COMPOSE exec -T crowdsec sh -c 'read -r AK; wget -qO- -S -U "watchdog-probe/1.0" --header "X-Crowdsec-Appsec-Api-Key: $AK" --header "X-Crowdsec-Appsec-Ip: 127.0.0.1" --header "X-Crowdsec-Appsec-Host: localhost" --header "X-Crowdsec-Appsec-Uri: /" --header "X-Crowdsec-Appsec-Verb: GET" http://localhost:7422/ 2>&1')
@@ -95,7 +95,7 @@ else
     echo -e "🟡 \033[1mcrowdsec\033[0m: Disabled in .env"
 fi
 
-if [ "$CROWDSEC_ENABLE_VAL" != "false" ] || [ -f ".anubis_available" ]; then
+if [ "$CROWDSEC_ENABLED_VAL" != "false" ] || [ -f ".anubis_available" ]; then
     # Since the image is Valkey-based, valkey-cli is guaranteed to be available.
     check_container "redis" "valkey-cli --no-auth-warning ping" "REDISCLI_AUTH=${REDIS_PASSWORD:-}"
 else

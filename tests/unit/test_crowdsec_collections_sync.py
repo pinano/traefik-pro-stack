@@ -29,7 +29,7 @@ def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess:
 def test_compute_appends_only_when_appsec_enabled(tmp_path):
     script = (
         f'source "{LIB}"; '
-        'CROWDSEC_ENABLE=true CROWDSEC_APPSEC_ENABLE=true '
+        'CROWDSEC_ENABLED=true CROWDSEC_APPSEC_ENABLED=true '
         'crowdsec_collections_for_flags "crowdsecurity/traefik"'
     )
     out = _bash(script, tmp_path).stdout.strip()
@@ -40,7 +40,7 @@ def test_compute_appends_only_when_appsec_enabled(tmp_path):
     # AppSec disabled → value untouched
     script_off = (
         f'source "{LIB}"; '
-        'CROWDSEC_ENABLE=true CROWDSEC_APPSEC_ENABLE=false '
+        'CROWDSEC_ENABLED=true CROWDSEC_APPSEC_ENABLED=false '
         'crowdsec_collections_for_flags "crowdsecurity/traefik"'
     )
     assert _bash(script_off, tmp_path).stdout.strip() == "crowdsecurity/traefik"
@@ -49,7 +49,7 @@ def test_compute_appends_only_when_appsec_enabled(tmp_path):
 def test_compute_is_deduplicating():
     script = (
         f'source "{LIB}"; '
-        f'CROWDSEC_ENABLE=true CROWDSEC_APPSEC_ENABLE=true crowdsec_collections_for_flags '
+        f'CROWDSEC_ENABLED=true CROWDSEC_APPSEC_ENABLED=true crowdsec_collections_for_flags '
         f'"crowdsecurity/traefik {APPSEC_PAIR[0]}"'
     )
     out = _bash(script, REPO_ROOT).stdout.strip()
@@ -126,14 +126,14 @@ def test_generator_persists_collections_to_env(tmp_path):
     shutil.copy(REPO_ROOT / "config" / "crowdsec" / "profiles-base.yaml",
                 tmp_path / "config" / "crowdsec" / "profiles-base.yaml")
     (tmp_path / ".env").write_text(
-        "CROWDSEC_ENABLE=true\n"
-        "CROWDSEC_APPSEC_ENABLE=true\n"
+        "CROWDSEC_ENABLED=true\n"
+        "CROWDSEC_APPSEC_ENABLED=true\n"
         "CROWDSEC_COLLECTIONS=crowdsecurity/traefik\n",
         encoding="utf-8",
     )
 
     proc = _bash(
-        'export CROWDSEC_ENABLE=true CROWDSEC_APPSEC_ENABLE=true; '
+        'export CROWDSEC_ENABLED=true CROWDSEC_APPSEC_ENABLED=true; '
         f'source "{GENERATOR}"', tmp_path)
     assert proc.returncode == 0, proc.stderr
 

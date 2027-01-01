@@ -32,8 +32,8 @@ ensure_security_tier() {
     local project=""
 
     if [ -f "./.env" ]; then
-        crowdsec_enable=$(grep -E '^CROWDSEC_ENABLE=' ./.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"') || true
-        bouncer_enable=$(grep -E '^CROWDSEC_BOUNCER_ENABLE=' ./.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"') || true
+        crowdsec_enable=$(grep -E '^CROWDSEC_ENABLED=' ./.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"') || true
+        bouncer_enable=$(grep -E '^CROWDSEC_BOUNCER_ENABLED=' ./.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"') || true
         project=$(grep -E '^PROJECT_NAME=' ./.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"') || true
     fi
 

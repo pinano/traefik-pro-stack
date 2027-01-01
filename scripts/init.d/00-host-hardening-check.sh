@@ -137,9 +137,9 @@ fi
 # drops packets at netfilter (nftables/iptables) before they reach Docker.
 # This is the most effective DDoS mitigation layer.
 
-CS_ENABLE_CHECK=$(grep -E '^[[:space:]]*CROWDSEC_ENABLE=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-if [ "$CS_ENABLE_CHECK" = "false" ] || [ "$CROWDSEC_ENABLE" = "false" ]; then
-    echo "   ℹ️  CrowdSec is disabled (CROWDSEC_ENABLE=false), skipping Firewall Bouncer check."
+CS_ENABLE_CHECK=$(grep -E '^[[:space:]]*CROWDSEC_ENABLED=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+if [ "$CS_ENABLE_CHECK" = "false" ] || [ "$CROWDSEC_ENABLED" = "false" ]; then
+    echo "   ℹ️  CrowdSec is disabled (CROWDSEC_ENABLED=false), skipping Firewall Bouncer check."
 else
 CSFWB_INSTALLED=false
 CSFWB_ACTIVE=false

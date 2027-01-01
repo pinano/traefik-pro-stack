@@ -74,7 +74,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-captchas disabled"
-                    title="CrowdSec is disabled (CROWDSEC_ENABLE=false)">
+                    title="CrowdSec is disabled (CROWDSEC_ENABLED=false)">
                     <i data-lucide="key-round" class="app-icon app-icon-disabled"></i>
                     <h2 class="app-title app-title-disabled">CAPTCHA Keys</h2>
                     <p class="app-desc">Security firewall is currently disabled.</p>
@@ -90,7 +90,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-whitelist disabled"
-                    title="CrowdSec is disabled (CROWDSEC_ENABLE=false)">
+                    title="CrowdSec is disabled (CROWDSEC_ENABLED=false)">
                     <i data-lucide="shield-plus" class="app-icon app-icon-disabled"></i>
                     <h2 class="app-title app-title-disabled">IP Whitelist</h2>
                     <p class="app-desc">Security firewall is currently disabled.</p>
@@ -107,7 +107,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-phpmyadmin disabled"
-                    title="phpMyAdmin is disabled (PHPMYADMIN_ENABLE=false)">
+                    title="phpMyAdmin is disabled (PHPMYADMIN_ENABLED=false)">
                     <img src="{{ url_for('static', filename='img/phpmyadmin.svg') }}" class="app-icon" alt="phpMyAdmin">
                     <h2 class="app-title app-title-disabled">phpMyAdmin</h2>
                     <p class="app-desc">Database administration portal is currently disabled.</p>
@@ -124,7 +124,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-filebrowser disabled"
-                    title="Filebrowser is disabled (FILEBROWSER_ENABLE=false)">
+                    title="Filebrowser is disabled (FILEBROWSER_ENABLED=false)">
                     <img src="{{ url_for('static', filename='img/filebrowser.svg') }}" class="app-icon" alt="Filebrowser">
                     <h2 class="app-title app-title-disabled">Filebrowser</h2>
                     <p class="app-desc">File manager service is currently disabled.</p>
@@ -141,7 +141,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-crowdsec disabled"
-                    title="CrowdSec is disabled (CROWDSEC_ENABLE=false)">
+                    title="CrowdSec is disabled (CROWDSEC_ENABLED=false)">
                     <img src="{{ url_for('static', filename='img/crowdsec.svg') }}" class="app-icon" alt="CrowdSec">
                     <h2 class="app-title app-title-disabled">CrowdSec UI</h2>
                     <p class="app-desc">Security firewall is currently disabled.</p>
@@ -191,7 +191,7 @@
                 </a>
                 {% else %}
                 <div class="app-card card-backrest disabled"
-                    title="Backrest is disabled (BACKREST_ENABLE=false)">
+                    title="Backrest is disabled (BACKREST_ENABLED=false)">
                     <img src="{{ url_for('static', filename='img/backrest.svg') }}" class="app-icon backrest-icon" alt="Backrest">
                     <h2 class="app-title app-title-disabled">Backrest</h2>
                     <p class="app-desc">Backup manager service is currently disabled.</p>

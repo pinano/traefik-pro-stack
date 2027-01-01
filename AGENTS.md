@@ -191,13 +191,13 @@ The stack separates responsibilities across multiple files:
 | `docker-compose-security.yaml` | CrowdSec, PostgreSQL, Redis, CrowdSec Web UI, Docker Socket Proxy |
 | `docker-compose-observability.yaml` | Grafana, Loki, Alloy, Prometheus, Redis Exporter (conditional on `GRAFANA_ENABLED != false`) |
 | `docker-compose-dashboard.yaml` | Dashboard (Flask), Dozzle, **Docker Socket Proxy (Dashboard)** |
-| `docker-compose-watchdog.yaml` | Watchdog (SSL, DNS, CrowdSec health monitor) — conditional on `WATCHDOG_ENABLE != false` (disabled in `local`) |
+| `docker-compose-watchdog.yaml` | Watchdog (SSL, DNS, CrowdSec health monitor) — conditional on `WATCHDOG_ENABLED != false` (disabled in `local`) |
 | `docker-compose-anubis-base.yaml` | Abstract Anubis template (`anubis-base`) — used only via `extends`, never booted directly |
 | `docker-compose-anubis-assets.yaml` | Anubis asset server (`anubis-assets`) — conditional on `.anubis_available` |
 | `docker-compose-anubis-generated.yaml` | Auto-generated Anubis instances (per TLD) — conditional on `.anubis_available` |
-| `docker-compose-backrest.yaml` | Backrest (Restic + Rclone) — conditional on `BACKREST_ENABLE=true` |
-| `docker-compose-phpmyadmin.yaml` | phpMyAdmin — conditional on `PHPMYADMIN_ENABLE=true` |
-| `docker-compose-filebrowser.yaml` | Filebrowser — conditional on `FILEBROWSER_ENABLE=true` |
+| `docker-compose-backrest.yaml` | Backrest (Restic + Rclone) — conditional on `BACKREST_ENABLED=true` |
+| `docker-compose-phpmyadmin.yaml` | phpMyAdmin — conditional on `PHPMYADMIN_ENABLED=true` |
+| `docker-compose-filebrowser.yaml` | Filebrowser — conditional on `FILEBROWSER_ENABLED=true` |
 | `docker-compose-apache-logs.yaml` | Apache log integration (auto-included if Apache is detected) |
 
 The active list of compose files is determined by `scripts/compose-files.sh` — the **single source of truth** used by `start.sh`, `stop.sh`, and the `Makefile`. Never hardcode lists of compose files by hand anywhere else.
@@ -217,7 +217,7 @@ The script starts in 6 sequential phases:
 
 ### CrowdSec Dynamic Configurations
 
-`config/crowdsec/acquis.yaml` is generated from `acquis-base.yaml`. When `CROWDSEC_APPSEC_ENABLE=true`, the AppSec listener block is automatically appended and AppSec collections are injected into `CROWDSEC_COLLECTIONS`.
+`config/crowdsec/acquis.yaml` is generated from `acquis-base.yaml`. When `CROWDSEC_APPSEC_ENABLED=true`, the AppSec listener block is automatically appended and AppSec collections are injected into `CROWDSEC_COLLECTIONS`.
 
 Similarly, `config/crowdsec/profiles.yaml` is generated from `profiles-base.yaml`. Remediation gradation: WAF/AppSec alerts → 48h ban; non-HTTP repeat offenders (>5 events) → 7-day ban; HTTP scenarios (probing, scanning, crawling, flood) → **CAPTCHA for 4h** (`captcha_remediation`, served by the in-traefik bouncer plugin); everything else → 24h ban. The CAPTCHA remediation profile is only injected when there are active configurations in the CAPTCHA registry (`config/crowdsec/captcha_keys.csv`).
 
@@ -320,7 +320,7 @@ alerts when the self-heal failed; `make audit` §7 FAILs on persistent drift.
 ```
 Request → [Redirect Regex (Index 0)] → (if match: 301/302 immediate return)
        → [UA Blacklist Router] → (if match: 403)
-       → [CrowdSec Bouncer (CROWDSEC_BOUNCER_ENABLE=true; L7 bans + CAPTCHA +
+       → [CrowdSec Bouncer (CROWDSEC_BOUNCER_ENABLED=true; L7 bans + CAPTCHA +
           + AppSec forwarding. ONE instance per captcha key set — per-client
           keys by design; concurrent instances are safe on the compiled edge,
           see the yaegi note)]
@@ -405,7 +405,7 @@ Two audit WARNs are intentional design decisions, not oversights:
 | Adding global Traefik config to compose labels | Edit `traefik.yaml.template` for static config |
 | Adding a `traefik.http.routers.*` label without `entrypoints=` | Always declare `entrypoints=websecure` (or `web`/`traefik`) — routers without explicit `entryPoints` bind to the unreachable loopback `disabled` sink |
 | Hardcoding compose file lists by hand | Use / update `compose-files.sh` |
-| Suggesting `CROWDSEC_ENABLE=false` as a permanent fix | Disables the firewall entirely. Use `CROWDSEC_BOUNCER_ENABLE=false` instead (removes only the unstable in-traefik plugin; LAPI, UI and log ingestion keep running). |
+| Suggesting `CROWDSEC_ENABLED=false` as a permanent fix | Disables the firewall entirely. Use `CROWDSEC_BOUNCER_ENABLED=false` instead (removes only the unstable in-traefik plugin; LAPI, UI and log ingestion keep running). |
 | Forgetting that `apache-host` requires Apache running | The TCP probe at startup determines inclusion |
 | Setting `TRAEFIK_HSTS_MAX_AGE` to a high value without testing HTTPS first | Always test with a low value (300) first |
 | Creating secrets manually and adding them to .env | Use `openssl rand -hex 32` and update via `make init` or `start.sh` auto-sync |
@@ -690,13 +690,13 @@ This drops packets at **netfilter** (nftables/iptables) *before* they ever touch
 |----------|-----------------|
 | `DOMAIN` | Breaks all dashboard URLs and watchdog alerts |
 | `TRAEFIK_ACME_ENV_TYPE` | Wrong type = staging certs in production (browser warnings) or production certs during testing (rate limit hits) |
-| `CROWDSEC_ENABLE` | `false` removes the firewall entirely — only valid for temporary debugging |
-| `CROWDSEC_BOUNCER_ENABLE` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerating the config after recreating the redis or crowdsec containers refreshes the pinned IPs — the net-watcher daemon does this automatically on their start events (self-heal; the watchdog only alerts if it failed). `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
-| `CROWDSEC_APPSEC_ENABLE` | `false` disables the Layer-7 WAF; AppSec collections are not loaded |
+| `CROWDSEC_ENABLED` | `false` removes the firewall entirely — only valid for temporary debugging |
+| `CROWDSEC_BOUNCER_ENABLED` | `false` removes only the in-traefik bouncer plugin (LAPI, web UI and log ingestion keep running). With `true` the generator collapses all bouncer middlewares into ONE shared instance (`crowdsec-check` / `crowdsec-check-assets`) and pins LAPI/Redis to container IPs resolved at generation time: the plugin runs interpreted by yaegi, and concurrent middleware instantiation or DNS resolution inside the interpreted redis client deadlock the config build (empty config on all domains — incidents 2026-12-19/20, confirmed with goroutine dumps). Regenerating the config after recreating the redis or crowdsec containers refreshes the pinned IPs — the net-watcher daemon does this automatically on their start events (self-heal; the watchdog only alerts if it failed). `httpTimeoutSeconds: 1` caps per-request LAPI/AppSec wait so a CrowdSec outage degrades to fail-open in ~1s instead of freezing the proxy |
+| `CROWDSEC_APPSEC_ENABLED` | `false` disables the Layer-7 WAF; AppSec collections are not loaded |
 | `TRAEFIK_HSTS_MAX_AGE` | High value + no HTTPS = users blocked from the domain for up to 1 year |
 | `TRAEFIK_TIMEOUT_ACTIVE` | Too low = legitimate slow requests time out; too high = opens DoS vector |
 | `PROMETHEUS_RETENTION_DAYS` | Very high values + low `PROMETHEUS_MEM_LIMIT` = OOM kills |
-| `BACKREST_ENABLE` | `false` disables Backrest entirely — the compose file is not loaded |
+| `BACKREST_ENABLED` | `false` disables Backrest entirely — the compose file is not loaded |
 | `BACKREST_PROJECTS_DIR` | Must point to the parent directory of all Docker projects on this LXC |
 
 Variables managed automatically by `start.sh` — **never suggest editing them manually**:

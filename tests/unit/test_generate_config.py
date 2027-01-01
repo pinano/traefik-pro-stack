@@ -75,7 +75,7 @@ def test_generate_config_basic(tmp_path):
 
 def test_generate_config_waf_disabled(tmp_path):
     """
-    Tests that setting CROWDSEC_APPSEC_ENABLE=false removes WAF middlewares.
+    Tests that setting CROWDSEC_APPSEC_ENABLED=false removes WAF middlewares.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
     (tmp_path / 'config' / 'crowdsec' / 'parsers').mkdir(parents=True)
@@ -86,7 +86,7 @@ def test_generate_config_waf_disabled(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_APPSEC_ENABLE'] = 'false'
+    env['CROWDSEC_APPSEC_ENABLED'] = 'false'
     
     subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True)
     
@@ -316,7 +316,7 @@ def test_generate_config_custom_limits(tmp_path):
 
 def test_generate_config_crowdsec_disabled(tmp_path):
     """
-    Tests that when CROWDSEC_ENABLE=false, no CrowdSec middlewares or
+    Tests that when CROWDSEC_ENABLED=false, no CrowdSec middlewares or
     crowdsec-web-ui router are generated.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
@@ -326,8 +326,8 @@ def test_generate_config_crowdsec_disabled(tmp_path):
     domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
     env = os.environ.copy()
-    env['CROWDSEC_ENABLE'] = 'false'
-    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'false'
+    env['CROWDSEC_BOUNCER_ENABLED'] = 'false'
     env['DOMAIN'] = 'example.com'
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
     env['REDIS_PASSWORD'] = 'test-pass'
@@ -355,9 +355,9 @@ def test_generate_config_crowdsec_disabled(tmp_path):
 
 def test_generate_config_bouncer_disabled_keeps_webui(tmp_path):
     """
-    Regression test: CROWDSEC_BOUNCER_ENABLE=false must remove only the
+    Regression test: CROWDSEC_BOUNCER_ENABLED=false must remove only the
     in-process bouncer middlewares (their instantiation can deadlock
-    traefik's runtime-config switch), while CROWDSEC_ENABLE=true keeps the
+    traefik's runtime-config switch), while CROWDSEC_ENABLED=true keeps the
     SSO-protected crowdsec-web-ui router.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
@@ -367,8 +367,8 @@ def test_generate_config_bouncer_disabled_keeps_webui(tmp_path):
     domains_csv.write_text("domain, redirection, docker_service\napp.example.com, , web-app\n")
 
     env = os.environ.copy()
-    env['CROWDSEC_ENABLE'] = 'true'
-    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'true'
+    env['CROWDSEC_BOUNCER_ENABLED'] = 'false'
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['DOMAIN'] = 'example.com'
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
@@ -408,7 +408,7 @@ def test_generate_config_assets_crowdsec_enforcement(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_ENABLE'] = 'true'
+    env['CROWDSEC_ENABLED'] = 'true'
 
     result = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
     assert result.returncode == 0, f"Script failed: {result.stderr}"
@@ -430,7 +430,7 @@ def test_generate_config_assets_crowdsec_enforcement(tmp_path):
 
 def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
     """
-    Tests that with CROWDSEC_ENABLE=false the assets router has no crowdsec
+    Tests that with CROWDSEC_ENABLED=false the assets router has no crowdsec
     middleware references.
     """
     (tmp_path / 'config' / 'traefik' / 'dynamic-config').mkdir(parents=True)
@@ -442,8 +442,8 @@ def test_generate_config_assets_no_crowdsec_when_disabled(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_ENABLE'] = 'false'
-    env['CROWDSEC_BOUNCER_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'false'
+    env['CROWDSEC_BOUNCER_ENABLED'] = 'false'
 
     subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True)
 
@@ -478,7 +478,7 @@ def test_generate_config_assets_crowdsec_with_captcha(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key'
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_ENABLE'] = 'true'
+    env['CROWDSEC_ENABLED'] = 'true'
 
     result = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
     assert result.returncode == 0, f"Script failed: {result.stderr}"
@@ -549,7 +549,7 @@ def test_generate_config_media_stream_router(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
     env['REDIS_PASSWORD'] = 'test-redis-pass'
-    env['CROWDSEC_ENABLE'] = 'true'
+    env['CROWDSEC_ENABLED'] = 'true'
 
     result = subprocess.run(['python3', SCRIPT_PATH], cwd=str(tmp_path), env=env, capture_output=True, text=True)
     assert result.returncode == 0, f"Script failed: {result.stderr}"
@@ -614,7 +614,7 @@ def test_generate_config_fallback_and_error_pages(tmp_path):
     env = os.environ.copy()
     env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
     env['REDIS_PASSWORD'] = 'test-redis-pass'
-    env['CROWDSEC_ENABLE'] = 'true'
+    env['CROWDSEC_ENABLED'] = 'true'
     env['DOMAIN'] = 'example.com'
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
 
@@ -688,8 +688,8 @@ def test_generate_config_dashboard_api_router_skips_appsec(tmp_path):
         env = os.environ.copy()
         env['CROWDSEC_LAPI_KEY'] = 'test-key-123'
         env['REDIS_PASSWORD'] = 'test-redis-pass'
-        env['CROWDSEC_ENABLE'] = crowdsec_enable
-        env['CROWDSEC_BOUNCER_ENABLE'] = crowdsec_enable
+        env['CROWDSEC_ENABLED'] = crowdsec_enable
+        env['CROWDSEC_BOUNCER_ENABLED'] = crowdsec_enable
         # No docker containers exist in the test env: pin the bouncer hosts so
         # the generator doesn't fail on unresolvable crowdsec/redis IPs.
         env['CROWDSEC_PINNED_IP'] = '172.26.0.3'

@@ -38,7 +38,13 @@ else
 import re, sys
 env_file = sys.argv[1]
 migrations = (("GRAFANA_ENABLE", "GRAFANA_ENABLED"),
-              ("WATCHDOG_ENABLED", "WATCHDOG_ENABLE"))
+              ("WATCHDOG_ENABLE", "WATCHDOG_ENABLED"),
+              ("CROWDSEC_ENABLE", "CROWDSEC_ENABLED"),
+              ("CROWDSEC_BOUNCER_ENABLE", "CROWDSEC_BOUNCER_ENABLED"),
+              ("CROWDSEC_APPSEC_ENABLE", "CROWDSEC_APPSEC_ENABLED"),
+              ("BACKREST_ENABLE", "BACKREST_ENABLED"),
+              ("PHPMYADMIN_ENABLE", "PHPMYADMIN_ENABLED"),
+              ("FILEBROWSER_ENABLE", "FILEBROWSER_ENABLED"))
 with open(env_file, "r+", encoding="utf-8") as f:
     content = f.read()
     changed = False

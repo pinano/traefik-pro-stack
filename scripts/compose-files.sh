@@ -25,17 +25,17 @@ if [ -n "$ENV_CANDIDATE" ]; then
     if [ -z "$GRAFANA_ENABLED" ]; then
         GRAFANA_ENABLED=$(grep -E '^[[:space:]]*GRAFANA_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
-    if [ -z "$WATCHDOG_ENABLE" ]; then
-        WATCHDOG_ENABLE=$(grep -E '^[[:space:]]*WATCHDOG_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$WATCHDOG_ENABLED" ]; then
+        WATCHDOG_ENABLED=$(grep -E '^[[:space:]]*WATCHDOG_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
-    if [ -z "$BACKREST_ENABLE" ]; then
-        BACKREST_ENABLE=$(grep -E '^[[:space:]]*BACKREST_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$BACKREST_ENABLED" ]; then
+        BACKREST_ENABLED=$(grep -E '^[[:space:]]*BACKREST_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
-    if [ -z "$PHPMYADMIN_ENABLE" ]; then
-        PHPMYADMIN_ENABLE=$(grep -E '^[[:space:]]*PHPMYADMIN_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$PHPMYADMIN_ENABLED" ]; then
+        PHPMYADMIN_ENABLED=$(grep -E '^[[:space:]]*PHPMYADMIN_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
-    if [ -z "$FILEBROWSER_ENABLE" ]; then
-        FILEBROWSER_ENABLE=$(grep -E '^[[:space:]]*FILEBROWSER_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$FILEBROWSER_ENABLED" ]; then
+        FILEBROWSER_ENABLED=$(grep -E '^[[:space:]]*FILEBROWSER_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$TRAEFIK_ACME_ENV_TYPE" ]; then
         TRAEFIK_ACME_ENV_TYPE=$(grep -E '^[[:space:]]*TRAEFIK_ACME_ENV_TYPE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
@@ -55,16 +55,16 @@ if [ "$GRAFANA_ENABLED_VAL" != "false" ]; then
 fi
 
 # Add Watchdog (SSL, DNS, CrowdSec health monitor) if enabled (defaults to false in local, true in staging/prod)
-WATCHDOG_ENABLED_VAL="${WATCHDOG_ENABLE:-}"
-if [ -z "$WATCHDOG_ENABLED_VAL" ]; then
+WATCHDOG_ENABLEDD_VAL="${WATCHDOG_ENABLED:-}"
+if [ -z "$WATCHDOG_ENABLEDD_VAL" ]; then
     if [ "${TRAEFIK_ACME_ENV_TYPE:-local}" = "local" ]; then
-        WATCHDOG_ENABLED_VAL="false"
+        WATCHDOG_ENABLEDD_VAL="false"
     else
-        WATCHDOG_ENABLED_VAL="true"
+        WATCHDOG_ENABLEDD_VAL="true"
     fi
 fi
-WATCHDOG_ENABLED_VAL=$(echo "$WATCHDOG_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-if [ "$WATCHDOG_ENABLED_VAL" != "false" ]; then
+WATCHDOG_ENABLEDD_VAL=$(echo "$WATCHDOG_ENABLEDD_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+if [ "$WATCHDOG_ENABLEDD_VAL" != "false" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-watchdog.yaml"
 fi
 
@@ -87,20 +87,20 @@ if [ -f ".maintenance_mode" ]; then
 fi
 
 # Add Backrest (Restic Web UI) if enabled
-BACKREST_ENABLE="${BACKREST_ENABLE:-false}"
-if [ "$BACKREST_ENABLE" = "true" ]; then
+BACKREST_ENABLED="${BACKREST_ENABLED:-false}"
+if [ "$BACKREST_ENABLED" = "true" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-backrest.yaml"
 fi
 
 # Add phpMyAdmin if enabled
-PHPMYADMIN_ENABLE="${PHPMYADMIN_ENABLE:-false}"
-if [ "$PHPMYADMIN_ENABLE" = "true" ]; then
+PHPMYADMIN_ENABLED="${PHPMYADMIN_ENABLED:-false}"
+if [ "$PHPMYADMIN_ENABLED" = "true" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-phpmyadmin.yaml"
 fi
 
 # Add Filebrowser if enabled
-FILEBROWSER_ENABLE="${FILEBROWSER_ENABLE:-false}"
-if [ "$FILEBROWSER_ENABLE" = "true" ]; then
+FILEBROWSER_ENABLED="${FILEBROWSER_ENABLED:-false}"
+if [ "$FILEBROWSER_ENABLED" = "true" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-filebrowser.yaml"
 fi
 

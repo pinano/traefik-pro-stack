@@ -5,7 +5,7 @@
 # =============================================================================
 # docker-compose-security.yaml interpolates COLLECTIONS from CROWDSEC_COLLECTIONS
 # (.env), while acquis.yaml on disk gains an AppSec listener block whenever
-# CROWDSEC_ENABLE=true && CROWDSEC_APPSEC_ENABLE=true (03-config-generator.sh).
+# CROWDSEC_ENABLED=true && CROWDSEC_APPSEC_ENABLED=true (03-config-generator.sh).
 # That listener requires the crowdsecurity/appsec-* collections or CrowdSec
 # dies at startup: 'no appsec-config found for crowdsecurity/appsec-default'.
 #
@@ -35,11 +35,11 @@ crowdsec_collections_append() {
 }
 
 # crowdsec_collections_for_flags [COLLECTIONS] — canonical value for the
-# CROWDSEC_ENABLE / CROWDSEC_APPSEC_ENABLE settings visible in the current
+# CROWDSEC_ENABLED / CROWDSEC_APPSEC_ENABLED settings visible in the current
 # environment (same guard 03-config-generator.sh uses to build acquis.yaml).
 crowdsec_collections_for_flags() {
     local collections="${1:-}"
-    if [ "${CROWDSEC_ENABLE:-false}" = "true" ] && [ "${CROWDSEC_APPSEC_ENABLE:-false}" = "true" ]; then
+    if [ "${CROWDSEC_ENABLED:-false}" = "true" ] && [ "${CROWDSEC_APPSEC_ENABLED:-false}" = "true" ]; then
         collections=$(crowdsec_collections_append "$collections")
     fi
     echo "$collections" | xargs

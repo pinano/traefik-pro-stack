@@ -41,7 +41,7 @@ add_cron /check-dns.sh     "${WATCHDOG_DNS_CHECK_INTERVAL:-21600}"
 echo "0 0 * * * /check-certs.sh" >> "$CRONTAB_FILE"
 
 # CrowdSec checks (Conditional)
-if [ "${CROWDSEC_ENABLE:-true}" != "false" ]; then
+if [ "${CROWDSEC_ENABLED:-true}" != "false" ]; then
     add_cron /check-crowdsec.sh "${WATCHDOG_CROWDSEC_CHECK_INTERVAL:-3600}"
 else
     echo "⚠️ CrowdSec check is DISABLED."

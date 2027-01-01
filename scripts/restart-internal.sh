@@ -43,17 +43,17 @@ elif [ -f "../.env" ]; then
     set +a
 fi
 
-# Normalize CROWDSEC_ENABLE (strip quotes, whitespace, convert to lowercase)
-CROWDSEC_ENABLE=$(echo "${CROWDSEC_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-export CROWDSEC_ENABLE
+# Normalize CROWDSEC_ENABLED (strip quotes, whitespace, convert to lowercase)
+CROWDSEC_ENABLED=$(echo "${CROWDSEC_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+export CROWDSEC_ENABLED
 
 # Normalize GRAFANA_ENABLED (strip quotes, whitespace, convert to lowercase)
 GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export GRAFANA_ENABLED
 
-# Normalize WATCHDOG_ENABLE (strip quotes, whitespace, convert to lowercase)
-WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-export WATCHDOG_ENABLE
+# Normalize WATCHDOG_ENABLED (strip quotes, whitespace, convert to lowercase)
+WATCHDOG_ENABLED=$(echo "${WATCHDOG_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+export WATCHDOG_ENABLED
 
 # ─── Mutex: Prevent concurrent executions ────────────────────────
 # /run/lock is root-only (symlink-safe); /tmp is world-writable (audit A6).
@@ -221,7 +221,7 @@ FALLBACK_EOF
         echo "   🔄 profiles.yaml updated."
 
         # Reload CrowdSec if it's running (SIGHUP reloads profiles without restart)
-        if [ "${CROWDSEC_ENABLE:-true}" = "true" ]; then
+        if [ "${CROWDSEC_ENABLED:-true}" = "true" ]; then
             CS_ID=$(docker ps -q --filter "label=com.docker.compose.project=${PROJECT_NAME:-stack}" --filter "label=com.docker.compose.service=crowdsec" 2>/dev/null | head -n 1)
             if [ -n "$CS_ID" ]; then
                 docker exec "$CS_ID" kill -HUP 1 > /dev/null 2>&1 && \
@@ -236,7 +236,7 @@ FALLBACK_EOF
 fi
 
 # ─── Step 1c: Sync CrowdSec ip-whitelist.yaml ───────────────────
-if [ "${CROWDSEC_ENABLE:-true}" = "true" ] && [ -f "./scripts/crowdsec-whitelist.py" ]; then
+if [ "${CROWDSEC_ENABLED:-true}" = "true" ] && [ -f "./scripts/crowdsec-whitelist.py" ]; then
     $PYTHON_CMD scripts/crowdsec-whitelist.py sync --reload-if-changed | sed 's/^/   /'
 fi
 
@@ -358,7 +358,7 @@ COMPOSE_FILES="$VALID_COMPOSE_FILES"
 
 # Build compose command with explicit project name
 COMPOSE_CMD="docker compose -p ${PROJECT_NAME:-stack}"
-if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
+if [[ "$CROWDSEC_ENABLED" == "true" ]]; then
     COMPOSE_CMD="$COMPOSE_CMD --profile crowdsec"
 else
     # If CrowdSec is disabled, ensure no CrowdSec containers remain running
@@ -409,7 +409,7 @@ else
 fi
 
 # If Watchdog is disabled, ensure no Watchdog containers remain running
-if [[ "$WATCHDOG_ENABLE" == "false" ]]; then
+if [[ "$WATCHDOG_ENABLED" == "false" ]]; then
     WATCHDOG_IDS=$(docker ps -aq --filter label=com.docker.compose.project="${PROJECT_NAME:-stack}" --filter label=com.docker.compose.service="watchdog" 2>/dev/null || true)
     if [ -n "$WATCHDOG_IDS" ]; then
         docker rm -f $WATCHDOG_IDS >/dev/null 2>&1 || true

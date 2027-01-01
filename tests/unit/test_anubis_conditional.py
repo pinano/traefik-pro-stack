@@ -26,7 +26,7 @@ def test_anubis_disabled_when_no_domains_configured(tmp_path):
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
     env['DASHBOARD_ANUBIS_SUBDOMAIN'] = ''
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'false'
     env['GRAFANA_ENABLED'] = 'false'
 
     # Run config generator in tmp_path
@@ -88,7 +88,7 @@ def test_anubis_enabled_when_domain_configured(tmp_path):
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
     env['DASHBOARD_ANUBIS_SUBDOMAIN'] = ''
     env['REDIS_PASSWORD'] = 'test-pass'
-    env['CROWDSEC_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'false'
     env['GRAFANA_ENABLED'] = 'false'
 
     # Run config generator in tmp_path

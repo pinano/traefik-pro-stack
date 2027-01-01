@@ -51,7 +51,7 @@ def test_generate_config_grafana_disabled(tmp_path):
 
     env = os.environ.copy()
     env['GRAFANA_ENABLED'] = 'false'
-    env['CROWDSEC_ENABLE'] = 'false'
+    env['CROWDSEC_ENABLED'] = 'false'
     env['DOMAIN'] = 'example.com'
     env['DASHBOARD_SUBDOMAIN'] = 'dashboard'
     env['REDIS_PASSWORD'] = 'test-pass'

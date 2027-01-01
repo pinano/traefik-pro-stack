@@ -44,7 +44,7 @@ def test_cli_add_list_remove_uses_csv_keeps_env_readonly_and_writes_yaml(tmp_pat
     env_file = tmp_path / ".env"
     original_env = (
         "DOMAIN=example.com\n"
-        "CROWDSEC_ENABLE=true\n"
+        "CROWDSEC_ENABLED=true\n"
         "CROWDSEC_WHITELIST_IPS=192.0.2.50\n"
         "SECRET_TOKEN=keep-me\n"
     )
@@ -141,7 +141,7 @@ def test_cli_add_list_remove_uses_csv_keeps_env_readonly_and_writes_yaml(tmp_pat
 
 
 def test_disabled_csv_rows_excluded_from_yaml_and_sync_works(tmp_path):
-    (tmp_path / ".env").write_text("CROWDSEC_ENABLE=true\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("CROWDSEC_ENABLED=true\n", encoding="utf-8")
     wl_csv = tmp_path / "config" / "crowdsec" / "whitelist.csv"
     wl_csv.parent.mkdir(parents=True)
     wl_csv.write_text(
@@ -167,7 +167,7 @@ def test_disabled_csv_rows_excluded_from_yaml_and_sync_works(tmp_path):
 def test_interactive_add_and_remove_via_stdin(tmp_path):
     mod = _load_module()
     env_file = tmp_path / ".env"
-    env_file.write_text("CROWDSEC_ENABLE=true\nCROWDSEC_WHITELIST_IPS=\n", encoding="utf-8")
+    env_file.write_text("CROWDSEC_ENABLED=true\nCROWDSEC_WHITELIST_IPS=\n", encoding="utf-8")
 
     old_cwd = os.getcwd()
     try:
@@ -190,7 +190,7 @@ def test_makefile_crowdsec_whitelist_supports_comment_var():
         [
             "make",
             "-n",
-            "CROWDSEC_ENABLE=true",
+            "CROWDSEC_ENABLED=true",
             "crowdsec-whitelist",
             "add",
             "203.0.113.10",
@@ -208,7 +208,7 @@ def test_builtin_subnet_containment_and_resilient_unban(tmp_path):
     from unittest.mock import patch
 
     mod = _load_module()
-    (tmp_path / ".env").write_text("CROWDSEC_ENABLE=true\nPROJECT_NAME=stack\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("CROWDSEC_ENABLED=true\nPROJECT_NAME=stack\n", encoding="utf-8")
 
     # 1. Built-in subnet containment prevents redundant entries in whitelist.csv
     assert mod.is_covered_by_builtin("192.168.1.50") is True

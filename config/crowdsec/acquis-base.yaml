@@ -24,7 +24,7 @@ labels:
   type: sshd
 
 ## NOTE: THE SEPARATOR --- IS REQUIRED BETWEEN THE TWO BLOCKS
-## NOTE: Do NOT add AppSec config here. It is appended by start.sh when CROWDSEC_APPSEC_ENABLE=true.
+## NOTE: Do NOT add AppSec config here. It is appended by start.sh when CROWDSEC_APPSEC_ENABLED=true.
 
 ---
 

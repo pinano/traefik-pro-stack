@@ -379,7 +379,7 @@ def sync_and_apply(
     effective = get_effective_entries(csv_rows, env_entries)
 
     crowdsec_enabled = (
-        env_vars.get("CROWDSEC_ENABLE", "true").strip().strip('"').strip("'").lower()
+        env_vars.get("CROWDSEC_ENABLED", "true").strip().strip('"').strip("'").lower()
         != "false"
     )
     yaml_changed = False
@@ -446,7 +446,7 @@ def sync_and_apply(
             return proc.returncode or 1
 
     if not crowdsec_enabled:
-        print("   ℹ️  CROWDSEC_ENABLE=false — Traefik updated; CrowdSec skipped.")
+        print("   ℹ️  CROWDSEC_ENABLED=false — Traefik updated; CrowdSec skipped.")
         return 0
 
     # 2. Reload CrowdSec and clear active bans / Redis cache for newly added entries

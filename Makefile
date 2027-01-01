@@ -76,15 +76,15 @@ tail ?= all
 # Extract TRAEFIK_ACME_ENV_TYPE from .env
 TRAEFIK_ACME_ENV_TYPE := $(shell grep '^TRAEFIK_ACME_ENV_TYPE=' .env 2>/dev/null | cut -d= -f2)
 
-# Extract and normalize CROWDSEC_ENABLE (strip quotes, whitespace, lowercase)
-CROWDSEC_ENABLE_VAL := $(strip $(subst ",,$(subst ',,$(CROWDSEC_ENABLE))))
-ifeq ($(CROWDSEC_ENABLE_VAL),)
-    CROWDSEC_ENABLE_VAL := $(strip $(shell grep -E '^[[:space:]]*CROWDSEC_ENABLE=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]'))
+# Extract and normalize CROWDSEC_ENABLED (strip quotes, whitespace, lowercase)
+CROWDSEC_ENABLED_VAL := $(strip $(subst ",,$(subst ',,$(CROWDSEC_ENABLED))))
+ifeq ($(CROWDSEC_ENABLED_VAL),)
+    CROWDSEC_ENABLED_VAL := $(strip $(shell grep -E '^[[:space:]]*CROWDSEC_ENABLED=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]'))
 endif
-ifeq ($(CROWDSEC_ENABLE_VAL),)
-    CROWDSEC_ENABLE_VAL := true
+ifeq ($(CROWDSEC_ENABLED_VAL),)
+    CROWDSEC_ENABLED_VAL := true
 endif
-CROWDSEC_ENABLE_VAL := $(strip $(shell echo "$(CROWDSEC_ENABLE_VAL)" | tr '[:upper:]' '[:lower:]'))
+CROWDSEC_ENABLED_VAL := $(strip $(shell echo "$(CROWDSEC_ENABLED_VAL)" | tr '[:upper:]' '[:lower:]'))
 
 # Extract and normalize GRAFANA_ENABLED (strip quotes, whitespace, lowercase, defaults to true)
 GRAFANA_ENABLED_VAL := $(strip $(subst ",,$(subst ',,$(GRAFANA_ENABLED))))
@@ -100,7 +100,7 @@ endif
 GRAFANA_ENABLED_VAL := $(strip $(shell echo "$(GRAFANA_ENABLED_VAL)" | tr '[:upper:]' '[:lower:]'))
 
 # Base Docker Compose command
-ifeq ($(CROWDSEC_ENABLE_VAL),false)
+ifeq ($(CROWDSEC_ENABLED_VAL),false)
     DOCKER_COMPOSE := docker compose -p $(PROJECT_NAME) $(COMPOSE_FILES)
 else
     DOCKER_COMPOSE := docker compose -p $(PROJECT_NAME) --profile crowdsec $(COMPOSE_FILES)
@@ -677,12 +677,12 @@ ifeq ($(TRAEFIK_ACME_ENV_TYPE),local)
 endif
 
 # CrowdSec Targets (only if enabled)
-ifneq ($(CROWDSEC_ENABLE_VAL),false)
+ifneq ($(CROWDSEC_ENABLED_VAL),false)
     include scripts/make/crowdsec.mk
 else
 # Dummy targets to print error when CrowdSec is disabled
 crowdsec-%:
-	@echo "⚠️  Error: CrowdSec tasks are disabled because CROWDSEC_ENABLE=false in your .env"
+	@echo "⚠️  Error: CrowdSec tasks are disabled because CROWDSEC_ENABLED=false in your .env"
 	@exit 1
 endif
 

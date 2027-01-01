@@ -386,7 +386,7 @@ def api_whitelist():
     env_entries = read_env_whitelist()
     builtin_entries = BUILTIN_WHITELIST_ENTRIES
     client_ip = (request.remote_addr or '').strip()
-    crowdsec_enabled = os.environ.get('CROWDSEC_ENABLE', 'true').lower() == 'true'
+    crowdsec_enabled = os.environ.get('CROWDSEC_ENABLED', 'true').lower() == 'true'
 
     if request.method == 'GET':
         entries = read_whitelist_csv()

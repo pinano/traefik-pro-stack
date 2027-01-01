@@ -154,7 +154,7 @@ regen_config() {
         # 11:40, plugin still failing against the dead IP at 11:53; only a
         # traefik restart recovered it). Restart the edge on bouncer-enabled
         # hosts — a plain reload is not enough for the plugin.
-        if grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env 2>/dev/null; then
+        if grep -q '^CROWDSEC_BOUNCER_ENABLED=true' .env 2>/dev/null; then
             traefik_ct=$(resolve_traefik)
             if [ -n "$traefik_ct" ]; then
                 LOG "🔁 restarting traefik to re-instantiate the bouncer plugin"

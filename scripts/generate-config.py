@@ -85,29 +85,29 @@ def get_env_safe(key, default=None):
         return default
     val = val.strip().strip('\'"')
     # A set-but-empty variable must not silently override the default
-    # (`CROWDSEC_ENABLE=` would otherwise disable the whole firewall).
+    # (`CROWDSEC_ENABLED=` would otherwise disable the whole firewall).
     if not val:
         return default
     return val
 
 CROWDSEC_LAPI_KEY = get_env_safe('CROWDSEC_LAPI_KEY')
 REDIS_PASSWORD = get_env_safe('REDIS_PASSWORD')
-CROWDSEC_ENABLE = get_env_safe('CROWDSEC_ENABLE', 'true').lower() == 'true'
+CROWDSEC_ENABLED = get_env_safe('CROWDSEC_ENABLED', 'true').lower() == 'true'
 # Traefik bouncer plugin (in-process middleware). Kept separate from
-# CROWDSEC_ENABLE: instantiating the plugin inside traefik can deadlock the
+# CROWDSEC_ENABLED: instantiating the plugin inside traefik can deadlock the
 # runtime-config switch (edge ends up serving an empty config, all domains
 # 404) depending on LAPI/redis timing. Opt-in only.
-CROWDSEC_BOUNCER_ENABLE = get_env_safe('CROWDSEC_BOUNCER_ENABLE', 'true').lower() == 'true'
-CROWDSEC_APPSEC_ENABLE = get_env_safe('CROWDSEC_APPSEC_ENABLE', 'true').lower() == 'true'
+CROWDSEC_BOUNCER_ENABLED = get_env_safe('CROWDSEC_BOUNCER_ENABLED', 'true').lower() == 'true'
+CROWDSEC_APPSEC_ENABLED = get_env_safe('CROWDSEC_APPSEC_ENABLED', 'true').lower() == 'true'
 try:
     CROWDSEC_CAPTCHA_GRACE_PERIOD = int(get_env_safe('CROWDSEC_CAPTCHA_GRACE_PERIOD', 3600))
 except (TypeError, ValueError):
     print("    ⚠️ Warning: CROWDSEC_CAPTCHA_GRACE_PERIOD is not a number — using 3600s")
     CROWDSEC_CAPTCHA_GRACE_PERIOD = 3600
 GRAFANA_ENABLED = get_env_safe('GRAFANA_ENABLED', 'true').lower() == 'true'
-BACKREST_ENABLE = get_env_safe('BACKREST_ENABLE', 'true').lower() == 'true'
-PHPMYADMIN_ENABLE = get_env_safe('PHPMYADMIN_ENABLE', 'true').lower() == 'true'
-FILEBROWSER_ENABLE = get_env_safe('FILEBROWSER_ENABLE', 'true').lower() == 'true'
+BACKREST_ENABLED = get_env_safe('BACKREST_ENABLED', 'true').lower() == 'true'
+PHPMYADMIN_ENABLED = get_env_safe('PHPMYADMIN_ENABLED', 'true').lower() == 'true'
+FILEBROWSER_ENABLED = get_env_safe('FILEBROWSER_ENABLED', 'true').lower() == 'true'
 TRAEFIK_ENV_TYPE = get_env_safe('TRAEFIK_ACME_ENV_TYPE', 'staging')
 IS_LOCAL_DEV = (TRAEFIK_ENV_TYPE == 'local')
 TRAEFIK_CERT_RESOLVER = '' if IS_LOCAL_DEV else (get_env_safe('TRAEFIK_CERT_RESOLVER') or 'le')
@@ -402,7 +402,7 @@ VALID_SERVICE_NAME_REGEX = re.compile(r'^[a-z0-9-]+$')
 # Validation
 # ------------------------------------------------------------------------------
 
-if CROWDSEC_ENABLE and not CROWDSEC_LAPI_KEY:
+if CROWDSEC_ENABLED and not CROWDSEC_LAPI_KEY:
     print("    ❌ FATAL ERROR: CROWDSEC_LAPI_KEY environment variable not found.")
     exit(1)
 
@@ -559,7 +559,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         }
         mw_list.append(redirect_mw_name)
 
-    if CROWDSEC_BOUNCER_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLED:
         mw_list.append(captcha_mw_name(root))
     
     # Protecting against Slowloris ASAP
@@ -681,7 +681,7 @@ def process_router(entry, http_section, domain_to_cert_def):
     # CrowdSec ban enforcement is still applied (lightweight, no AppSec) so
     # banned IPs cannot bypass the firewall by requesting static-looking URLs.
     assets_mw = []
-    if CROWDSEC_BOUNCER_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLED:
         assets_mw.append(captcha_mw_name(root, assets=True))
     assets_mw += ["security-headers", "global-ratelimit-assets", "global-compress"]
 
@@ -728,7 +728,7 @@ def process_router(entry, http_section, domain_to_cert_def):
         fallback_mw = []
         if redirection:
             fallback_mw.append(f"redirect-{safe_domain}")
-        if CROWDSEC_BOUNCER_ENABLE:
+        if CROWDSEC_BOUNCER_ENABLED:
             fallback_mw.append(captcha_mw_name(root))
         fallback_mw.append('security-headers')
         if 'rate' in extra or 'burst' in extra:
@@ -1102,7 +1102,7 @@ def generate_configs():
 
 
     # 1. CrowdSec API Check Plugin (The very first line of defense)
-    if CROWDSEC_BOUNCER_ENABLE:
+    if CROWDSEC_BOUNCER_ENABLED:
         # Resolve container IPs at generation time (see resolve_docker_ip).
         # Container names derive from PROJECT_NAME (compose project prefix).
         project = get_env_safe('PROJECT_NAME', 'stack')
@@ -1142,8 +1142,8 @@ def generate_configs():
             'crowdsecLapiHost': lapi_host,
             'crowdsecLapiKey': CROWDSEC_LAPI_KEY,
             'crowdsecMode': 'stream',
-            # AppSec (WAF) — controlled by CROWDSEC_APPSEC_ENABLE
-            'crowdsecAppsecEnabled': CROWDSEC_APPSEC_ENABLE,
+            # AppSec (WAF) — controlled by CROWDSEC_APPSEC_ENABLED
+            'crowdsecAppsecEnabled': CROWDSEC_APPSEC_ENABLED,
             'crowdsecAppsecHost': appsec_host,
             'crowdsecAppsecFailureBlock': False,
             'crowdsecAppsecUnreachableBlock': False,
@@ -1455,7 +1455,7 @@ def generate_configs():
         }
 
     # --- CrowdSec Web UI Router (only when CrowdSec is enabled) ---
-    if CROWDSEC_ENABLE:
+    if CROWDSEC_ENABLED:
         cswebui_mw = base_middlewares.copy()
         for mw in sso_middlewares:
             cswebui_mw.insert(-1, mw)
@@ -1469,8 +1469,8 @@ def generate_configs():
             'middlewares': cswebui_mw
         }
 
-    # --- Backrest Router (only when BACKREST_ENABLE=true) ---
-    if BACKREST_ENABLE:
+    # --- Backrest Router (only when BACKREST_ENABLED=true) ---
+    if BACKREST_ENABLED:
         # Pattern: same as other SSO-protected sub-routes.
         # Insert redirect + SSO middlewares before the last entry (global-compress),
         # then add the strip prefix after SSO so the backend receives paths without /backrest.
@@ -1503,8 +1503,8 @@ def generate_configs():
             }
         }
 
-    # --- phpMyAdmin Router (only when PHPMYADMIN_ENABLE=true) ---
-    if PHPMYADMIN_ENABLE:
+    # --- phpMyAdmin Router (only when PHPMYADMIN_ENABLED=true) ---
+    if PHPMYADMIN_ENABLED:
         phpmyadmin_mw = base_middlewares.copy()
         if 'global-buffering' in phpmyadmin_mw:
             phpmyadmin_mw.remove('global-buffering')
@@ -1534,8 +1534,8 @@ def generate_configs():
             }
         }
 
-    # --- Filebrowser Router (only when FILEBROWSER_ENABLE=true) ---
-    if FILEBROWSER_ENABLE:
+    # --- Filebrowser Router (only when FILEBROWSER_ENABLED=true) ---
+    if FILEBROWSER_ENABLED:
         filebrowser_mw = base_middlewares.copy()
         if 'global-buffering' in filebrowser_mw:
             filebrowser_mw.remove('global-buffering')

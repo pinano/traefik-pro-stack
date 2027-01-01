@@ -44,9 +44,9 @@ def test_waf_sqli_blocking():
     """
     Test that CrowdSec AppSec (WAF) blocks SQL injection payloads.
     """
-    appsec_enabled = get_env_var('CROWDSEC_APPSEC_ENABLE', 'true').lower() == 'true'
+    appsec_enabled = get_env_var('CROWDSEC_APPSEC_ENABLED', 'true').lower() == 'true'
     if not appsec_enabled:
-        pytest.skip("CROWDSEC_APPSEC_ENABLE is false. Skipping WAF test.")
+        pytest.skip("CROWDSEC_APPSEC_ENABLED is false. Skipping WAF test.")
 
     headers = {
         'Host': TARGET_HOST,

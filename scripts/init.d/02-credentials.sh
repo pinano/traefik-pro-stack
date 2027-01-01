@@ -70,7 +70,7 @@ if [ -z "$DASHBOARD_SECRET_KEY" ] || [ "$DASHBOARD_SECRET_KEY" == "REPLACE_ME" ]
 fi
 
 # CrowdSec Web UI Password (auto-generate on first run if CrowdSec is enabled)
-if [ "${CROWDSEC_ENABLE:-true}" != "false" ]; then
+if [ "${CROWDSEC_ENABLED:-true}" != "false" ]; then
     if [ -z "$CROWDSEC_WEB_UI_PASSWORD" ] || [ "$CROWDSEC_WEB_UI_PASSWORD" == "REPLACE_ME" ]; then
         echo "   🔄 Generating CrowdSec Web UI internal password..."
         NEW_CS_UI_PASS=$(openssl rand -hex 32)
@@ -195,19 +195,19 @@ update_env_var "PROJECTS_DIR" "$DETECTED_PROJECTS_DIR"
 export PROJECTS_DIR="$DETECTED_PROJECTS_DIR"
 
 
-# Normalize CROWDSEC_ENABLE to lowercase and strip quotes/whitespace
-CROWDSEC_ENABLE=$(echo "${CROWDSEC_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-export CROWDSEC_ENABLE
+# Normalize CROWDSEC_ENABLED to lowercase and strip quotes/whitespace
+CROWDSEC_ENABLED=$(echo "${CROWDSEC_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+export CROWDSEC_ENABLED
 
-# Normalize CROWDSEC_APPSEC_ENABLE to lowercase and strip quotes/whitespace
-CROWDSEC_APPSEC_ENABLE=$(echo "${CROWDSEC_APPSEC_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-export CROWDSEC_APPSEC_ENABLE
+# Normalize CROWDSEC_APPSEC_ENABLED to lowercase and strip quotes/whitespace
+CROWDSEC_APPSEC_ENABLED=$(echo "${CROWDSEC_APPSEC_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+export CROWDSEC_APPSEC_ENABLED
 
 # Normalize GRAFANA_ENABLED to lowercase and strip quotes/whitespace (defaults to true)
 GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export GRAFANA_ENABLED
 
-# Normalize WATCHDOG_ENABLE to lowercase and strip quotes/whitespace
-WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-export WATCHDOG_ENABLE
+# Normalize WATCHDOG_ENABLED to lowercase and strip quotes/whitespace
+WATCHDOG_ENABLED=$(echo "${WATCHDOG_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+export WATCHDOG_ENABLED
 

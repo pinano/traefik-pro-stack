@@ -429,7 +429,7 @@ $ct"
     # Running only: a stopped/leftover traefik container would silently break
     # the API query below (docker ps -aq would happily select it).
     TRAEFIK_CT=$(docker ps -q --filter "label=com.docker.compose.service=traefik" 2>/dev/null | head -n 1)
-    if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env; then
+    if [ -n "$TRAEFIK_CT" ] && [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLED=true' .env; then
         captcha_sets=$(awk -F, '{ line=$0; sub(/^[ \t]+/, "", line); if (line !~ /^#/ && NF>=4 && $1 != "") print $2","$3","$4 }' config/crowdsec/captcha_keys.csv 2>/dev/null | sort -u | wc -l)
         expected=2
         if [ "$captcha_sets" -gt 1 ]; then expected=$((2 * captcha_sets + 2)); fi
@@ -463,7 +463,7 @@ $ct"
             fi
         fi
     elif [ -n "$TRAEFIK_CT" ]; then
-        warn "CROWDSEC_BOUNCER_ENABLE != true — skipping bouncer middleware invariant"
+        warn "CROWDSEC_BOUNCER_ENABLED != true — skipping bouncer middleware invariant"
     fi
 
     # --- CrowdSec bouncers registered (presence check; watchdog checks staleness)
@@ -484,7 +484,7 @@ $ct"
     # the plugin keeps talking to recreated-away container IPs while the
     # healthcheck stays green. The watchdog alerts on it; the audit must
     # FAIL on it too — incident 2026-12-23, drift unnoticed by the audit).
-    if [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLE=true' .env \
+    if [ -f .env ] && grep -q '^CROWDSEC_BOUNCER_ENABLED=true' .env \
         && [ -f config/traefik/dynamic-config/routers-generated.yaml ]; then
         crowdsec_ct=$(docker ps -q --filter "label=com.docker.compose.service=crowdsec" 2>/dev/null | head -n 1)
         redis_ct=$(docker ps -q --filter "label=com.docker.compose.service=redis" 2>/dev/null | head -n 1)

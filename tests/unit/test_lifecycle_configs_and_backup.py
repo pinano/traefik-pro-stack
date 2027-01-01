@@ -29,8 +29,8 @@ def test_03_config_generator_acquis_profiles_and_scenario_cleanup(tmp_path):
     )
     env_a = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "CROWDSEC_ENABLE": "true",
-        "CROWDSEC_APPSEC_ENABLE": "true",
+        "CROWDSEC_ENABLED": "true",
+        "CROWDSEC_APPSEC_ENABLED": "true",
         "CROWDSEC_COLLECTIONS": "crowdsecurity/traefik",
         "PROJECT_NAME": "stack",
     }
@@ -55,8 +55,8 @@ def test_03_config_generator_acquis_profiles_and_scenario_cleanup(tmp_path):
     )
     env_b = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "CROWDSEC_ENABLE": "true",
-        "CROWDSEC_APPSEC_ENABLE": "false",
+        "CROWDSEC_ENABLED": "true",
+        "CROWDSEC_APPSEC_ENABLED": "false",
         "CROWDSEC_COLLECTIONS": "crowdsecurity/traefik",
         "PROJECT_NAME": "stack",
     }

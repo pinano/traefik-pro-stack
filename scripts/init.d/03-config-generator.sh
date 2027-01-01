@@ -19,7 +19,7 @@ fi
 TMP_ACQUIS=$(mktemp ./config/crowdsec/.acquis.yaml.XXXXXX)
 cp "$ACQUIS_BASE" "$TMP_ACQUIS"
 
-if [[ "$CROWDSEC_ENABLE" == "true" ]] && [[ "$CROWDSEC_APPSEC_ENABLE" == "true" ]]; then
+if [[ "$CROWDSEC_ENABLED" == "true" ]] && [[ "$CROWDSEC_APPSEC_ENABLED" == "true" ]]; then
     # Append AppSec listener block
     cat >> "$TMP_ACQUIS" << 'EOF'
 
@@ -175,14 +175,14 @@ if [ -n "$PROJECT_NAME" ]; then
 fi
 
 COMPOSE_CMD="$COMPOSE_BASE"
-if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
+if [[ "$CROWDSEC_ENABLED" == "true" ]]; then
     COMPOSE_CMD="$COMPOSE_CMD --profile crowdsec"
 fi
 
 # Print consolidated security shields status
-if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
+if [[ "$CROWDSEC_ENABLED" == "true" ]]; then
     SHIELDS="Firewall"
-    if [[ "$CROWDSEC_APPSEC_ENABLE" == "true" ]]; then
+    if [[ "$CROWDSEC_APPSEC_ENABLED" == "true" ]]; then
         SHIELDS="$SHIELDS, WAF (AppSec)"
     fi
     if [ "$HAS_ACTIVE_CAPTCHAS" = "true" ]; then

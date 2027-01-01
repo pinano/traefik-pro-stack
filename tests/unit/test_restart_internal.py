@@ -260,11 +260,11 @@ def _setup_restart_workspace(
         f"PROJECT_NAME=stack\n"
         f"TRAEFIK_ACME_ENV_TYPE=local\n"
         f"TRAEFIK_CERT_RESOLVER=\n"
-        f"CROWDSEC_ENABLE={crowdsec_enable}\n"
+        f"CROWDSEC_ENABLED={crowdsec_enable}\n"
         f"CROWDSEC_LAPI_KEY=test-lapi-key\n"
         f"REDIS_PASSWORD=test-redis-pw\n"
         f"GRAFANA_ENABLED={grafana_enabled}\n"
-        f"WATCHDOG_ENABLE={watchdog_enable}\n",
+        f"WATCHDOG_ENABLED={watchdog_enable}\n",
         encoding="utf-8",
     )
     (tmp_path / "domains.csv").write_text(domains_csv, encoding="utf-8")

@@ -339,12 +339,12 @@ if [ "$input_env" = "local" ]; then
 
     # Auto-configure local settings silently
     replace_val "DASHBOARD_ANUBIS_SUBDOMAIN" ""
-    replace_val "CROWDSEC_ENABLE" "false"
+    replace_val "CROWDSEC_ENABLED" "false"
     replace_val "GRAFANA_ENABLED" "false"
-    replace_val "BACKREST_ENABLE" "false"
-    replace_val "PHPMYADMIN_ENABLE" "false"
-    replace_val "FILEBROWSER_ENABLE" "false"
-    replace_val "WATCHDOG_ENABLE" "false"
+    replace_val "BACKREST_ENABLED" "false"
+    replace_val "PHPMYADMIN_ENABLED" "false"
+    replace_val "FILEBROWSER_ENABLED" "false"
+    replace_val "WATCHDOG_ENABLED" "false"
 
     echo ""
     echo "   ⚡ Disabled background services for local development: CrowdSec, Grafana, Backrest, phpMyAdmin, Filebrowser, Watchdog."
@@ -379,24 +379,24 @@ else
 
     if [ "$NON_INTERACTIVE" -eq 1 ]; then
         cs_enable="true"
-        if override_cs="$(get_override "CROWDSEC_ENABLE")"; then
+        if override_cs="$(get_override "CROWDSEC_ENABLED")"; then
             cs_enable="$(echo "$override_cs" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
         fi
         if [ "$cs_enable" = "false" ]; then
-            replace_val "CROWDSEC_ENABLE" "false"
+            replace_val "CROWDSEC_ENABLED" "false"
             echo "   ✅ CrowdSec DISABLED"
         else
-            replace_val "CROWDSEC_ENABLE" "true"
+            replace_val "CROWDSEC_ENABLED" "true"
             echo "   ✅ CrowdSec ENABLED"
         fi
     else
         echo ""
         read -p "👉 Disable CrowdSec Firewall completely? (y/N): " disable_cs
         if [[ "$disable_cs" == "y" || "$disable_cs" == "Y" ]]; then
-            replace_val "CROWDSEC_ENABLE" "false"
+            replace_val "CROWDSEC_ENABLED" "false"
             echo "   ✅ CrowdSec DISABLED"
         else
-            replace_val "CROWDSEC_ENABLE" "true"
+            replace_val "CROWDSEC_ENABLED" "true"
             echo "   ✅ CrowdSec ENABLED"
         fi
     fi
@@ -448,7 +448,7 @@ else
     prompt_val "TRAEFIK_FRAME_ANCESTORS" "Allowed Iframe Ancestors (e.g. https://my-other-web.com)"
 
     # Backrest (Cloud Backups)
-    prompt_val "BACKREST_ENABLE" "Enable Backrest (Cloud Backups)? (true/false)" "true"
+    prompt_val "BACKREST_ENABLED" "Enable Backrest (Cloud Backups)? (true/false)" "true"
 
     prompt_val "WATCHDOG_TELEGRAM_BOT_TOKEN" "Telegram Bot Token (for Let's Encrypt renewal alerts)"
     prompt_val "WATCHDOG_TELEGRAM_RECIPIENT_ID" "Telegram Chat/Group ID (for Let's Encrypt renewal alerts)"
@@ -458,7 +458,7 @@ else
 fi
 # --- AUTOMATED GENERATION ---
 # Apply any additional keys provided via --defaults-file that exist in .env.dist
-# (e.g. GRAFANA_ENABLED, PROMETHEUS_MEM_LIMIT, PHPMYADMIN_ENABLE, FILEBROWSER_ENABLE, WATCHDOG_ENABLE)
+# (e.g. GRAFANA_ENABLED, PROMETHEUS_MEM_LIMIT, PHPMYADMIN_ENABLED, FILEBROWSER_ENABLED, WATCHDOG_ENABLED)
 if [ -n "$DEFAULTS_FILE" ]; then
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
         raw_line="${raw_line%$'\r'}"

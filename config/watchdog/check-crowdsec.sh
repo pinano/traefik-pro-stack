@@ -271,7 +271,7 @@ clear_key "lapi_down"
 printf '%b\n' "${GREEN}✅ CrowdSec LAPI is healthy${NC}"
 
 # Check AppSec status (if enabled)
-if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
+if [ "${CROWDSEC_APPSEC_ENABLED:-true}" != "false" ]; then
     # Probe with the dedicated healthcheck key (registered as the
     # 'watchdog-appsec-healthcheck' bouncer): an authorized request gets a
     # clean 200 {"action":"allow"} without flooding CrowdSec logs (a keyless
@@ -296,14 +296,14 @@ if [ "${CROWDSEC_APPSEC_ENABLE:-true}" != "false" ]; then
 fi
 
 # Check registered bouncers.
-# CROWDSEC_BOUNCER_ENABLE=false is a supported configuration (the in-traefik
+# CROWDSEC_BOUNCER_ENABLED=false is a supported configuration (the in-traefik
 # plugin can deadlock under yaegi): skip bouncer self-heal/registration and
 # staleness alerts entirely — otherwise the watchdog re-registers a bouncer
 # that will never connect and pages hourly with false "stale bouncer" alerts.
 BOUNCER_CHECK=1
-if [ "${CROWDSEC_BOUNCER_ENABLE:-true}" = "false" ]; then
+if [ "${CROWDSEC_BOUNCER_ENABLED:-true}" = "false" ]; then
     BOUNCER_CHECK=0
-    echo "ℹ️  Bouncer plugin disabled (CROWDSEC_BOUNCER_ENABLE=false) — skipping bouncer self-heal/staleness checks."
+    echo "ℹ️  Bouncer plugin disabled (CROWDSEC_BOUNCER_ENABLED=false) — skipping bouncer self-heal/staleness checks."
 fi
 BOUNCERS=$(docker exec "$CROWDSEC_CONTAINER" cscli bouncers list -o json 2>/dev/null)
 BOUNCER_COUNT=$(echo "$BOUNCERS" | jq 'length' 2>/dev/null || echo "0")
@@ -575,7 +575,7 @@ fi
 # -------------------------------------------------------------------------
 # Active CrowdSec Redis Cache Reconciliation (Strategy B)
 # -------------------------------------------------------------------------
-if [ "$CROWDSEC_ENABLE" != "false" ] && [ -n "$REDIS_PASSWORD" ] && [ "$RECONCILER_OK" = "1" ]; then
+if [ "$CROWDSEC_ENABLED" != "false" ] && [ -n "$REDIS_PASSWORD" ] && [ "$RECONCILER_OK" = "1" ]; then
     echo "🧹 Reconciler: Running cache check against Redis..."
     
     # 1. Locate Redis container
@@ -709,7 +709,7 @@ if [ -f "$DYN_CONFIG_FILE" ] && [ -n "$PROJECT_NAME" ]; then
     CFG_REDIS=$(grep -m1 'redisCacheHost:' "$DYN_CONFIG_FILE" | sed 's/^.*redisCacheHost: *//' | cut -d: -f1)
 
     if [ -z "$CFG_LAPI" ] || [ -z "$CFG_REDIS" ]; then
-        echo "ℹ️  Drift check: bouncer not present in the generated config (CROWDSEC_BOUNCER_ENABLE=false) — nothing to compare."
+        echo "ℹ️  Drift check: bouncer not present in the generated config (CROWDSEC_BOUNCER_ENABLED=false) — nothing to compare."
     elif [ -z "$LIVE_LAPI" ] || [ -z "$LIVE_REDIS" ]; then
         echo "⚠️  Drift check: could not resolve live crowdsec/redis IPs — skipping."
     elif [ "$CFG_LAPI" != "$LIVE_LAPI" ] || [ "$CFG_REDIS" != "$LIVE_REDIS" ]; then

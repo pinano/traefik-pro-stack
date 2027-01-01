@@ -3,7 +3,7 @@
 echo ""
 echo "── [5/6] 👮 Booting security layer ─────────────────────────────────────"
 
-if [[ "$CROWDSEC_ENABLE" == "true" ]]; then
+if [[ "$CROWDSEC_ENABLED" == "true" ]]; then
     # PostgreSQL version compatibility pre-flight check
     PG_VERSION_FILE=""
     if [ -f "./data/crowdsec/postgres/pgdata/PG_VERSION" ]; then
@@ -308,7 +308,7 @@ fi
 PROJECT_CONTAINERS=$(docker ps -a --filter label=com.docker.compose.project="$PROJECT_NAME" --format '{{.ID}} {{.Label "com.docker.compose.service"}}' 2>/dev/null || true)
 if [ -n "$PROJECT_CONTAINERS" ]; then
     CLEANUP_IDS=()
-    if [[ "$CROWDSEC_ENABLE" != "true" ]]; then
+    if [[ "$CROWDSEC_ENABLED" != "true" ]]; then
         for cs_svc in crowdsec crowdsec-db crowdsec-web-ui postgres-exporter; do
             ids=$(echo "$PROJECT_CONTAINERS" | awk -v s="$cs_svc" '$2 == s { print $1 }')
             for id in $ids; do CLEANUP_IDS+=("$id"); done
@@ -320,7 +320,7 @@ if [ -n "$PROJECT_CONTAINERS" ]; then
             for id in $ids; do CLEANUP_IDS+=("$id"); done
         done
     fi
-    if [[ "$WATCHDOG_ENABLE" == "false" ]]; then
+    if [[ "$WATCHDOG_ENABLED" == "false" ]]; then
         ids=$(echo "$PROJECT_CONTAINERS" | awk '$2 == "watchdog" { print $1 }')
         for id in $ids; do CLEANUP_IDS+=("$id"); done
     fi
@@ -394,7 +394,7 @@ CURRENT_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
 if [ -n "$CURRENT_HEAD" ] && [ "$CURRENT_HEAD" != "$LAST_HEAD" ]; then
     echo "   🔄 Code changed since last boot — recreating single-file bind-mount services..."
     $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate dashboard > /dev/null 2>&1 || true
-    if [[ "${WATCHDOG_ENABLE:-true}" != "false" ]]; then
+    if [[ "${WATCHDOG_ENABLED:-true}" != "false" ]]; then
         $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate watchdog > /dev/null 2>&1 || true
     fi
 fi
