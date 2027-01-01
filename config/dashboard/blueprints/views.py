@@ -56,7 +56,7 @@ def healthz():
 def dashboard():
     cs_enable = os.environ.get('CROWDSEC_ENABLE', 'true').lower() == 'true'
     certs_enabled = os.environ.get('TRAEFIK_ACME_ENV_TYPE', 'production').lower() != 'local'
-    grafana_enabled = os.environ.get('GRAFANA_ENABLED', os.environ.get('GRAFANA_ENABLE', 'true')).lower() == 'true'
+    grafana_enabled = os.environ.get('GRAFANA_ENABLED', 'true').lower() == 'true'
     backrest_enabled = os.environ.get('BACKREST_ENABLE', 'true').lower() == 'true'
     phpmyadmin_enabled = os.environ.get('PHPMYADMIN_ENABLE', 'true').lower() == 'true'
     filebrowser_enabled = os.environ.get('FILEBROWSER_ENABLE', 'true').lower() == 'true'

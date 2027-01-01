@@ -30,6 +30,30 @@ else
     # Safely create backup with 600 permissions
     rm -f "${ENV_FILE}.bak"
     (umask 077 && cp "$ENV_FILE" "${ENV_FILE}.bak")
+
+    # Legacy key migrations (idempotent): rename obsolete variable names so
+    # per-host values survive a rename. In-place edit (same inode — .env is
+    # bind-mounted into the dashboard), after the .bak backup.
+    python3 -c '
+import re, sys
+env_file = sys.argv[1]
+migrations = (("GRAFANA_ENABLE", "GRAFANA_ENABLED"),
+              ("WATCHDOG_ENABLED", "WATCHDOG_ENABLE"))
+with open(env_file, "r+", encoding="utf-8") as f:
+    content = f.read()
+    changed = False
+    for old, new in migrations:
+        pat = re.compile(rf"^{re.escape(old)}=", re.M)
+        if pat.search(content):
+            content = pat.sub(lambda _: f"{new}=", content)
+            print(f"   🔄 Migrated legacy key {old} -> {new}")
+            changed = True
+    if changed:
+        f.seek(0)
+        f.write(content)
+        f.truncate()
+' "$ENV_FILE"
+
     TEMP_ENV=$(mktemp)
 
     # Perform instant single-pass structure synchronization

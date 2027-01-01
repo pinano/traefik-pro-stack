@@ -104,7 +104,7 @@ try:
 except (TypeError, ValueError):
     print("    ⚠️ Warning: CROWDSEC_CAPTCHA_GRACE_PERIOD is not a number — using 3600s")
     CROWDSEC_CAPTCHA_GRACE_PERIOD = 3600
-GRAFANA_ENABLED = get_env_safe('GRAFANA_ENABLED', get_env_safe('GRAFANA_ENABLE', 'true')).lower() == 'true'
+GRAFANA_ENABLED = get_env_safe('GRAFANA_ENABLED', 'true').lower() == 'true'
 BACKREST_ENABLE = get_env_safe('BACKREST_ENABLE', 'true').lower() == 'true'
 PHPMYADMIN_ENABLE = get_env_safe('PHPMYADMIN_ENABLE', 'true').lower() == 'true'
 FILEBROWSER_ENABLE = get_env_safe('FILEBROWSER_ENABLE', 'true').lower() == 'true'

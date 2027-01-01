@@ -204,10 +204,10 @@ CROWDSEC_APPSEC_ENABLE=$(echo "${CROWDSEC_APPSEC_ENABLE:-true}" | tr -d '\"'\'' 
 export CROWDSEC_APPSEC_ENABLE
 
 # Normalize GRAFANA_ENABLED to lowercase and strip quotes/whitespace (defaults to true)
-GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-${GRAFANA_ENABLE:-true}}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export GRAFANA_ENABLED
 
 # Normalize WATCHDOG_ENABLE to lowercase and strip quotes/whitespace
-WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-${WATCHDOG_ENABLED:-true}}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export WATCHDOG_ENABLE
 

@@ -104,7 +104,7 @@ fi
 
 echo ""
 echo "--- Observability ---"
-GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-${GRAFANA_ENABLE:-true}}"
+GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-true}"
 GRAFANA_ENABLED_VAL=$(echo "$GRAFANA_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 if [ "$GRAFANA_ENABLED_VAL" != "false" ]; then
     check_container "grafana" "wget -qO- http://localhost:3000/api/health"

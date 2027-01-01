@@ -22,11 +22,11 @@ elif [ -f "../.env" ]; then
 fi
 
 if [ -n "$ENV_CANDIDATE" ]; then
-    if [ -z "$GRAFANA_ENABLED" ] && [ -z "$GRAFANA_ENABLE" ]; then
-        GRAFANA_ENABLED=$(grep -E '^[[:space:]]*GRAFANA_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$GRAFANA_ENABLED" ]; then
+        GRAFANA_ENABLED=$(grep -E '^[[:space:]]*GRAFANA_ENABLED=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
-    if [ -z "$WATCHDOG_ENABLE" ] && [ -z "$WATCHDOG_ENABLED" ]; then
-        WATCHDOG_ENABLE=$(grep -E '^[[:space:]]*WATCHDOG_ENABLE(D)?=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
+    if [ -z "$WATCHDOG_ENABLE" ]; then
+        WATCHDOG_ENABLE=$(grep -E '^[[:space:]]*WATCHDOG_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
     fi
     if [ -z "$BACKREST_ENABLE" ]; then
         BACKREST_ENABLE=$(grep -E '^[[:space:]]*BACKREST_ENABLE=' "$ENV_CANDIDATE" 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' || true)
@@ -48,14 +48,14 @@ COMPOSE_FILES="-f docker-compose-edge.yaml \
                -f docker-compose-dashboard.yaml"
 
 # Add Observability (Grafana, Loki, Alloy, Prometheus) if enabled (defaults to true)
-GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-${GRAFANA_ENABLE:-true}}"
+GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-true}"
 GRAFANA_ENABLED_VAL=$(echo "$GRAFANA_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 if [ "$GRAFANA_ENABLED_VAL" != "false" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-observability.yaml"
 fi
 
 # Add Watchdog (SSL, DNS, CrowdSec health monitor) if enabled (defaults to false in local, true in staging/prod)
-WATCHDOG_ENABLED_VAL="${WATCHDOG_ENABLE:-${WATCHDOG_ENABLED:-}}"
+WATCHDOG_ENABLED_VAL="${WATCHDOG_ENABLE:-}"
 if [ -z "$WATCHDOG_ENABLED_VAL" ]; then
     if [ "${TRAEFIK_ACME_ENV_TYPE:-local}" = "local" ]; then
         WATCHDOG_ENABLED_VAL="false"

@@ -48,11 +48,11 @@ CROWDSEC_ENABLE=$(echo "${CROWDSEC_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:uppe
 export CROWDSEC_ENABLE
 
 # Normalize GRAFANA_ENABLED (strip quotes, whitespace, convert to lowercase)
-GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-${GRAFANA_ENABLE:-true}}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+GRAFANA_ENABLED=$(echo "${GRAFANA_ENABLED:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export GRAFANA_ENABLED
 
 # Normalize WATCHDOG_ENABLE (strip quotes, whitespace, convert to lowercase)
-WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-${WATCHDOG_ENABLED:-true}}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+WATCHDOG_ENABLE=$(echo "${WATCHDOG_ENABLE:-true}" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 export WATCHDOG_ENABLE
 
 # ─── Mutex: Prevent concurrent executions ────────────────────────

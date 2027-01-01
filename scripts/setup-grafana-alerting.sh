@@ -64,7 +64,7 @@ grafana_api() {
 }
 
 # ─── Guard: skip if Grafana is disabled ─────────────────────────────────────
-GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-${GRAFANA_ENABLE:-true}}"
+GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-true}"
 GRAFANA_ENABLED_VAL=$(echo "$GRAFANA_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 if [[ "$GRAFANA_ENABLED_VAL" == "false" ]]; then
     skip "Grafana is disabled (GRAFANA_ENABLED=false) — skipping Grafana alerting setup."
