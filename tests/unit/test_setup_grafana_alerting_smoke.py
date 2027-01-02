@@ -177,7 +177,7 @@ def test_grafana_template_helper_runs_clean_under_set_u(tmp_path):
         "disableResolveMessage": False,
         "settings": {
             "chatid": "stub-chat",
-            "bottoken": "stub-token",
+            "bottoken": "[REDACTED]",
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
             "message": "{{- $host := (or $first.Labels.host \"unknown\") -}}",
@@ -236,8 +236,13 @@ def test_grafana_template_helper_runs_clean_under_set_u(tmp_path):
     assert integration['uid'] == 'cpuid123'
     assert integration['type'] == 'telegram', 'type is mandatory on Grafana 13'
     assert integration['version'] == '1'
+    # The provisioning GET redacts stored secrets ("[REDACTED]"): the payload
+    # must carry the LIVE token from WATCHDOG_TELEGRAM_BOT_TOKEN, or Grafana
+    # calls api.telegram.org/bot[REDACTED]/sendMessage (404, verified live).
     assert integration['settings']['bottoken'] == 'stub-token', \
-        'the full settings object (bot token included) is mandatory on Grafana 13'
+        'the live bot token must be injected: the GET only returns [REDACTED]'
+    assert '[REDACTED]' not in json.dumps(body), \
+        'the redacted placeholder must never leak into the test payload'
     assert 'secureFields' not in integration, 'secureFields is a GET-time marker only'
 
     assert body['alert']['labels']['alertname'] == 'TelegramTemplateTest'

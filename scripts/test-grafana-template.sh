@@ -16,9 +16,11 @@
 #     test endpoint addresses the receiver by its own metadata.name,
 #     resolved from GET .../receivers by integration uid or spec.title.
 #   - The test body needs the FULL integration object: uid, type, version,
-#     disableResolveMessage and settings including the bot token (stored
-#     secrets are not re-read for the test). secureFields is a GET-time
-#     marker and must not be sent back.
+#     disableResolveMessage and settings including the bot token. The
+#     provisioning GET redacts stored secrets ("[REDACTED]") and the test
+#     does not re-read the store, so the live token is injected from
+#     WATCHDOG_TELEGRAM_BOT_TOKEN. secureFields is a GET-time marker and
+#     must not be sent back.
 #   - The body and the basic-auth credentials travel in a stdin curl config:
 #     nothing secret may appear in argv (readable from ps on the host).
 #
@@ -75,10 +77,14 @@ grafana_api() {
 
 # grafana_api_post DATA [curl args...] — POST DATA as the request body. Both
 # the credentials and the body (which embeds the bot token) ride the stdin
-# curl config: argv stays secret-free.
+# curl config: argv stays secret-free. curl's -d strips CR/LF from the body,
+# so the config line stays single-line.
 grafana_api_post() {
     local data="$1"; shift
     local auth="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
+    # strip CR/LF first (curl -d semantics), then escape for the config value
+    data="${data//$'\r'/}"
+    data="${data//$'\n'/}"
     local esc_data="${data//\\/\\\\}"
     auth="${auth//\\/\\\\}"
     auth="${auth//\"/\\\"}"
@@ -137,7 +143,7 @@ RECEIVER_NAME=$(python3 -c 'import sys, json; print(json.loads(sys.argv[1])["met
 
 # ─── Step 3: full integration body, evaluated and delivered by Grafana ────
 DOMAIN="${DOMAIN:-$(grep -E '^DOMAIN=' ./.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')}"
-TEST_BODY=$(CONTACT_POINT="${CP_ITEM}" RECEIVER_ITEM="${RECEIVER_ITEM}" DOMAIN="${DOMAIN}" python3 - <<'PYEOF'
+TEST_BODY=$(CONTACT_POINT="${CP_ITEM}" RECEIVER_ITEM="${RECEIVER_ITEM}" DOMAIN="${DOMAIN}" WATCHDOG_TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}" python3 - <<'PYEOF'
 import json, os
 
 cp = json.loads(os.environ["CONTACT_POINT"])
@@ -145,9 +151,12 @@ receiver = json.loads(os.environ["RECEIVER_ITEM"])
 integrations = (receiver.get("spec") or {}).get("integrations") or []
 version = integrations[0].get("version", "1") if integrations else "1"
 
-# The test endpoint does not fall back to stored secrets: the FULL
-# integration object (bot token included) must be sent. secureFields is a
-# GET-time marker and is dropped.
+# The test endpoint does not fall back to stored secrets, and the
+# provisioning GET redacts them anyway ("bottoken": "[REDACTED]"): the FULL
+# integration object must be sent with the LIVE bot token injected from the
+# environment, or Grafana would call
+# api.telegram.org/bot[REDACTED]/sendMessage (404 Not Found, verified live
+# on 13.4.1). secureFields is a GET-time marker and is dropped.
 integration = {
     "uid":                   cp["uid"],
     "type":                  cp["type"],
@@ -156,6 +165,7 @@ integration = {
     "settings":              dict(cp.get("settings") or {}),
 }
 integration.pop("secureFields", None)
+integration["settings"]["bottoken"] = os.environ["WATCHDOG_TELEGRAM_BOT_TOKEN"]
 
 body = {
     "integration": integration,

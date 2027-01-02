@@ -178,8 +178,10 @@ def test_grafana_test_alert_evaluates_the_provisioned_template():
         'the template test must go through the Grafana notifications API'
     assert '/receivers/' in script and '/test' in script, \
         'the template test must hit the receiver test endpoint'
-    assert 'api.telegram.org' not in script, \
-        'the template test must evaluate via Grafana, not send directly'
+    hosts = set(re.findall(r'https?://([^/\s\'")]+)', script))
+    assert hosts == {'localhost:3000'}, \
+        (f'the template test must only talk to the Grafana API inside the '
+         f'container (delivery happens inside Grafana), got: {sorted(hosts)}')
     assert '-K -' in script and '--data-raw' not in script and '--data-binary' not in script, \
         'credentials and body (bot token) must travel in the stdin curl config, never argv'
 
