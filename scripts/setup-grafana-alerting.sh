@@ -180,9 +180,6 @@ read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
 {{- end }}
 {{ end -}}
 GOTEMPLATE
-# Render the deployment-domain trim chain into the Go template (the heredoc
-# stays quoted so bash never expands the template's own ${{ }} tokens).
-TELEGRAM_TEMPLATE="${TELEGRAM_TEMPLATE//__TRIM_CHAIN__/$TRIM_CHAIN}"
 
 # Build the JSON payload safely with python3, passing all values as environment
 # variables (never embedded in code). Using <<'PYEOF' (quoted delimiter) prevents
