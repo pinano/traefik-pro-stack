@@ -136,7 +136,10 @@ services:
     security_opt:
       - no-new-privileges=true
     healthcheck:
-      test: [ "CMD", "valkey-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping" ]
+      # Password parsed from the mounted (600, same-uid) config at probe time:
+      # it must not appear in the container config — docker inspect exposes
+      # argv and env to anything with the read-only socket proxy.
+      test: [ "CMD-SHELL", "valkey-cli --no-auth-warning -a $$(sed -n 's/^requirepass //p' /valkey.conf) ping | grep -q PONG" ]
       interval: 2s
       timeout: 2s
       retries: 3
