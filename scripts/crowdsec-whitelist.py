@@ -357,6 +357,22 @@ def _reload_crowdsec(cs_id: str) -> bool:
         return False
 
 
+def _heal_appsec_after_hup(base_dir: Path, cs_id: str) -> None:
+    """SIGHUP can kill the AppSec listener permanently (upstream #4545) while
+    the LAPI healthcheck stays green — probe and self-heal after EVERY HUP,
+    exactly like restart-internal.sh does on its own reload paths."""
+    heal_script = base_dir / "scripts" / "appsec-self-heal.sh"
+    try:
+        subprocess.run(
+            ["bash", str(heal_script), cs_id],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def sync_and_apply(
     base_dir: Path,
     apply_live: bool = True,
@@ -413,19 +429,7 @@ def sync_and_apply(
             if cs_id:
                 if _reload_crowdsec(cs_id):
                     print("   ✔ CrowdSec reloaded (SIGHUP) to apply updated whitelist.")
-                    # SIGHUP can kill the AppSec listener permanently (upstream
-                    # #4545) while the LAPI healthcheck stays green — probe and
-                    # self-heal, exactly like restart-internal.sh does after its
-                    # own HUPs.
-                    try:
-                        subprocess.run(
-                            ["bash", str(base_dir / "scripts" / "appsec-self-heal.sh"), cs_id],
-                            capture_output=True,
-                            text=True,
-                            timeout=60,
-                        )
-                    except (OSError, subprocess.SubprocessError):
-                        pass
+                    _heal_appsec_after_hup(base_dir, cs_id)
                 else:
                     print(
                         "   ⚠️  Could not send SIGHUP to CrowdSec. Run 'make restart crowdsec' if needed."
@@ -478,6 +482,7 @@ def sync_and_apply(
 
     if _reload_crowdsec(cs_id):
         print("   ✅ CrowdSec reloaded (SIGHUP) — whitelist active.")
+        _heal_appsec_after_hup(base_dir, cs_id)
     else:
         print(
             "   ⚠️  Could not SIGHUP CrowdSec; run 'make restart crowdsec' if needed."
