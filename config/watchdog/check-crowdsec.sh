@@ -258,12 +258,12 @@ done
 
 AUTH_ERROR=0
 if [ $LAPI_EXIT_CODE -ne 0 ]; then
-    if echo "$LAPI_STATUS" | grep -qE "dial tcp|connection refused|connection reset|timeout|deadline exceeded|EOF|(^|[^0-9])50[234]([^0-9]|$)"; then
+    if echo "$LAPI_STATUS" | grep -qiE "dial tcp|read tcp|write tcp|broken pipe|connection refused|connection reset|timeout|deadline exceeded|(^|[^a-zA-Z])EOF([^a-zA-Z]|$)|(^|[^0-9])50[234]([^0-9]|$)"; then
         # Transport/network failure: the LAPI is unreachable (saturation,
         # restart in progress, network). Re-registering machines cannot help
         # and a container restart would worsen a load peak — alert only.
         printf '%b\n' "${YELLOW}⚠️  LAPI failure looks like a transport/network error, NOT a credential mismatch — skipping credential self-heal.${NC}"
-    elif echo "$LAPI_STATUS" | grep -qiE "machine.*not found|unauthorized|401|incorrect username or password|invalid login"; then
+    elif echo "$LAPI_STATUS" | grep -qiE "machine.*not found|unauthorized|(^|[^0-9])401([^0-9]|$)|incorrect username or password|invalid login"; then
         AUTH_ERROR=1
     fi
 fi

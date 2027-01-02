@@ -40,6 +40,19 @@ TRANSPORT_TIMEOUT = (
     'Post "http://0.0.0.0:8080/v1/watchers/login": '
     'context deadline exceeded (Client.Timeout exceeded)'
 )
+# The transport failure can surface with the local endpoints in the message:
+# an ephemeral port (:40128) must not match a bare '401' credential pattern,
+# and 'Client.Timeout' needs a case-insensitive grep to read as a timeout.
+TRANSPORT_EPHEMERAL_PORT = (
+    'Error: cscli lapi status: failed to authenticate to Local API (LAPI): '
+    'Post "http://127.0.0.1:8080/v1/watchers/login": '
+    'read tcp 127.0.0.1:40128->127.0.0.1:8080: broken pipe'
+)
+TRANSPORT_REQUEST_CANCELED = (
+    'Error: cscli lapi status: failed to authenticate to Local API (LAPI): '
+    'Post "http://127.0.0.0:8080/v1/watchers/login": '
+    'net/http: request canceled (Client.Timeout exceeded while awaiting headers)'
+)
 AUTH_ERRORS = (
     'Error: cscli lapi status: failed to authenticate to Local API (LAPI): '
     'incorrect username or password (HTTP 401)',
@@ -57,13 +70,13 @@ CURLLOG="${CROWDSEC_TEST_CURL_LOG:?}"
 printf '%s\n' "$*" >> "$CURLLOG"
 case "$*" in
     *api.telegram.org*)
-        printf 'TOKEN-IN-ARGV: %s\n' "$*" >> "$LOG"
+        printf 'TOKEN-IN-ARGV: %s\n' "$*" >> "$CURLLOG"
         exit 1
         ;;
 esac
 
 INPUT=$(cat)
-printf 'stdin: %s\n' "$INPUT" >> "$LOG"
+printf 'stdin: %s\n' "$INPUT" >> "$CURLLOG"
 
 case "$INPUT" in
     *api.telegram.org/bot*)
@@ -212,9 +225,16 @@ def _telegram(tmp_path):
     return [line for line in tlog.read_text().splitlines() if line.strip()]
 
 
-@pytest.mark.skipif(not os.path.exists('/var/run/docker.sock'),
-                    reason='the check requires /var/run/docker.sock to exist')
-@pytest.mark.parametrize('lapi_error', [TRANSPORT_REFUSED, TRANSPORT_TIMEOUT])
+# Every test here runs the whole script, and the script hard-requires the
+# docker socket (its -S guard exits 1 without it): skip the whole module on
+# runners without one instead of failing.
+pytestmark = pytest.mark.skipif(not os.path.exists('/var/run/docker.sock'),
+                                reason='the check requires /var/run/docker.sock to exist')
+
+
+@pytest.mark.parametrize('lapi_error', [TRANSPORT_REFUSED, TRANSPORT_TIMEOUT,
+                                        TRANSPORT_EPHEMERAL_PORT,
+                                        TRANSPORT_REQUEST_CANCELED])
 def test_transport_error_never_self_heals(tmp_path, lapi_error):
     proc = _run(tmp_path, fail_first=999, lapi_error=lapi_error)
 
