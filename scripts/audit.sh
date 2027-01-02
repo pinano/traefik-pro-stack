@@ -470,25 +470,45 @@ $ct"
     # the boolean "success" of the provider response and logs failures at Debug
     # level: a revoked secret turns every captcha remediation into an
     # unresolvable user-facing loop with zero production-log footprint.
-    # siteverify's error-codes tell both cases apart: dummy token + live
-    # secret -> invalid-input-response (alive); dead/rotated secret ->
-    # invalid-input-secret. Secrets travel via stdin, never argv.
+    # siteverify's error-codes tell the cases apart (dummy token probe):
+    # invalid-input-response / timeout-or-duplicate -> secret alive;
+    # invalid-input-secret / missing-input-secret -> secret DEAD; anything
+    # else (5xx, 429, HTML) is unverifiable. Secrets travel via stdin and
+    # stay out of awk -v arguments alike — nothing secret in argv.
     if [ -f config/crowdsec/captcha_keys.csv ] && command -v curl >/dev/null 2>&1; then
-        while IFS=, read -r cprov csecret; do
+        while IFS="$(printf '\t')" read -r cprov csecret cdomains; do
             [ -n "$cprov" ] || continue
             case "$cprov" in
                 turnstile) curl_url=https://challenges.cloudflare.com/turnstile/v0/siteverify ;;
                 hcaptcha)  curl_url=https://api.hcaptcha.com/siteverify ;;
                 recaptcha) curl_url=https://www.google.com/recaptcha/api/siteverify ;;
             esac
-            cdomains=$(awk -F, -v p="$cprov" -v s="$csecret" '{ sub(/\r$/, "") } !/^#/ && NF>=4 && $2==p && $4==s { printf "%s%s", sep, $1; sep=", " }' config/crowdsec/captcha_keys.csv)
-            cresp=$(printf 'secret=%s&response=audit-dummy-probe' "$csecret" | curl -s --max-time 15 --data-binary @- "$curl_url" 2>/dev/null)
+            cresp=$(printf 'secret=%s&response=audit-dummy-probe' "$csecret" | curl -s --max-time 15 --data-binary @- "$curl_url" 2>/dev/null || true)
             case "$cresp" in
-                *invalid-input-secret*) bad "Captcha key set DEAD (provider: $cprov, domains: $cdomains) — captcha remediation there is an unresolvable loop for users; update the secret in config/crowdsec/captcha_keys.csv" ;;
-                '') warn "Captcha key set unverifiable (provider: $cprov) — siteverify unreachable from this host" ;;
-                *) ok "Captcha key set alive (provider: $cprov, domains: $cdomains)" ;;
+                *invalid-input-secret*|*missing-input-secret*) bad "Captcha key set DEAD (provider: $cprov, domains: $cdomains) — captcha remediation there is an unresolvable loop for users; update the secret in config/crowdsec/captcha_keys.csv" ;;
+                *invalid-input-response*|*invalid-or-already-seen-input-response*|*timeout-or-duplicate*) ok "Captcha key set alive (provider: $cprov, domains: $cdomains)" ;;
+                *) warn "Captcha key set unverifiable (provider: $cprov, domains: $cdomains) — unexpected siteverify response (unreachable, 5xx, rate limit?)" ;;
             esac
-        done < <(awk -F, '{ sub(/\r$/, "") } !/^#/ && NF>=4 && ($2=="turnstile" || $2=="recaptcha" || $2=="hcaptcha") && $4!="" { print $2","$4 }' config/crowdsec/captcha_keys.csv | sort -u)
+        done <<EOF
+$(awk -F, '
+    {
+        line = $0; sub(/\r$/, "", line)
+        dom = $1; prov = tolower($2); sec = $4
+        gsub(/^[ \t]+|[ \t]+$/, "", dom); gsub(/^[ \t]+|[ \t]+$/, "", prov); gsub(/^[ \t]+|[ \t]+$/, "", sec)
+    }
+    line !~ /^#/ && dom != "" && (prov == "turnstile" || prov == "recaptcha" || prov == "hcaptcha") && sec != "" {
+        key = prov SUBSEP sec
+        if (!(key in seen)) { order[++n] = key; seen[key] = 1 }
+        domains[key] = domains[key] (domains[key] ? ", " : "") dom
+    }
+    END {
+        for (i = 1; i <= n; i++) {
+            split(order[i], parts, SUBSEP)
+            print parts[1] "\t" parts[2] "\t" domains[order[i]]
+        }
+    }
+' config/crowdsec/captcha_keys.csv)
+EOF
     fi
 
     # --- CrowdSec bouncers registered (presence check; watchdog checks staleness)

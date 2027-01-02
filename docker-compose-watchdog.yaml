@@ -23,6 +23,7 @@ services:
       # Shared Telegram helper sourced by every check script (single-file bind
       # mount like the checks themselves — recreated on 'make start').
       - ./config/watchdog/lib-telegram.sh:/lib-telegram.sh:ro
+      - ./config/watchdog/check-captcha.sh:/check-captcha.sh:ro
       - ./config/watchdog/check-certs.sh:/check-certs.sh:ro
       - ./config/watchdog/check-dns.sh:/check-dns.sh:ro
       - ./config/watchdog/check-crowdsec.sh:/check-crowdsec.sh:ro

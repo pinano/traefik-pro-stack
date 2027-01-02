@@ -73,6 +73,10 @@ CSV_CONTENT = (
     'root_domain,provider,site_key,secret_key\n'
     'dead-a.com,turnstile,siteA,dead-secret-000\n'
     'dead-b.com,turnstile,siteA,dead-secret-000\n'
+    # Padded and uppercased on purpose: field handling must mirror
+    # scripts/generate-config.py (strip every column, lowercase provider), so
+    # this row groups into the SAME key set as dead-a/dead-b.
+    '  dead-c.com , TURNSTILE , siteA , dead-secret-000  \n'
     'alive.com,turnstile,siteC,alive-secret-111\n'
 )
 
@@ -132,8 +136,8 @@ def test_dead_key_alerts_with_domains_and_live_stays_silent(tmp_path):
 
     messages = _telegram_messages(tmp_path)
     assert len(messages) == 1, f'expected exactly one alert, got {len(messages)}'
-    assert 'dead-a.com, dead-b.com' in messages[0], \
-        'the alert must name every domain sharing the dead key set'
+    assert 'dead-a.com, dead-b.com, dead-c.com' in messages[0], \
+        'the alert must name every domain sharing the dead key set (trim + provider lowercase)'
     assert 'invalid-input-secret' in messages[0]
     assert 'alive.com' not in messages[0], 'the live key set must not be part of the alert'
 
@@ -194,3 +198,28 @@ def test_unreachable_provider_pages_nobody(tmp_path):
         'a watchdog egress problem must not page a captcha incident'
     assert not (tmp_path / 'state').exists() or not os.listdir(tmp_path / 'state'), \
         'an unverifiable key set must not seal any dedup state'
+
+
+def test_unexpected_response_never_fakes_alive_or_resolves(tmp_path):
+    responses_file, csv_file = _setup(tmp_path, RESPONSES)
+
+    # Cycle 1: the dead key pages and seals its dedup state.
+    assert _run(tmp_path, responses_file, csv_file).returncode == 0
+    assert len(_telegram_messages(tmp_path)) == 1
+
+    # Cycle 2: the provider answers with an HTML error page instead of JSON.
+    # The key is still dead, but the check can no longer verify it: no false
+    # "alive" verdict and above all NO green recovery notice.
+    responses_file.write_text(json.dumps({
+        'default': '<html>502 Bad Gateway</html>',
+    }))
+    proc = _run(tmp_path, responses_file, csv_file)
+
+    assert proc.returncode == 0, proc.stderr
+    messages = _telegram_messages(tmp_path)
+    assert len(messages) == 1, 'an unverifiable response must not change state'
+    assert 'Resolved' not in messages[0], \
+        'a 5xx/HTML answer must never produce a false green recovery notice'
+    assert 'unverifiable' in proc.stdout
+    assert os.listdir(tmp_path / 'state'), \
+        'the dead key dedup state must survive an unverifiable cycle'

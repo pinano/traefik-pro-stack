@@ -186,6 +186,25 @@ def test_grafana_test_alert_evaluates_the_provisioned_template():
         'credentials and body (bot token) must travel in the stdin curl config, never argv'
 
 
+def test_watchdog_entrypoint_scripts_are_all_bind_mounted():
+    """crond runs /check-*.sh inside the watchdog container, and the scripts
+    reach it ONLY through single-file bind mounts (the Dockerfile bakes in
+    just the entrypoint). A scheduled check without a matching volume line
+    fails silently at runtime — crond logs 'not found' and that check never
+    runs again, which is how a whole monitoring layer disappears unnoticed."""
+    entrypoint = _read('config', 'watchdog', 'entrypoint.sh')
+    compose = _read('docker-compose-watchdog.yaml')
+    scheduled = sorted(set(re.findall(r'/check-[\w-]+\.sh', entrypoint)))
+    assert scheduled, 'the entrypoint must schedule its checks explicitly'
+    for script in scheduled:
+        filename = script.lstrip('/')
+        assert f'config/watchdog/{filename}:{script}:ro' in compose, \
+            (f'{script} is scheduled in entrypoint.sh but not bind-mounted in '
+             f'docker-compose-watchdog.yaml — crond would fail to find it')
+    # Every check sources the shared Telegram helper through its own mount.
+    assert 'config/watchdog/lib-telegram.sh:/lib-telegram.sh:ro' in compose
+
+
 def test_grafana_test_alert_payload_matches_contract():
     mk = _read('scripts', 'make', 'grafana.mk')
     assert 'disable_web_page_preview' in mk
