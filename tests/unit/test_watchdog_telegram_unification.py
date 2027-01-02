@@ -22,7 +22,6 @@ def _read(*parts):
 
 def test_lib_telegram_is_sourced_by_every_check():
     lib = _read('config', 'watchdog', 'lib-telegram.sh')
-    assert 'short_host()' in lib
     assert 'escape_html()' in lib
     assert 'tg_truncate()' in lib
     assert 'tg_send()' in lib
@@ -128,9 +127,14 @@ def test_lib_sends_html_with_preview_disabled_and_fallback():
         'the plain-text fallback must omit parse_mode'
 
 
-def test_lib_short_host_derives_from_server_domain():
+def test_lib_host_header_uses_server_domain_verbatim():
     lib = _read('config', 'watchdog', 'lib-telegram.sh')
-    assert 'SERVER_DOMAIN' in lib, 'short_host must derive the suffix from SERVER_DOMAIN'
+    # The watchdog container has no view of the host's FQDN, so the header
+    # shows the deployment domain verbatim (one domain per host in this fleet).
+    assert 'TG_HOST_SHORT="$(escape_html "${SERVER_DOMAIN:-}")"' in lib, \
+        'TG_HOST_SHORT must be the escaped SERVER_DOMAIN, no suffix-stripping helper'
+    assert 'short_host' not in lib, \
+        'short_host was dead in-container (never a valid input) — do not resurrect it'
     for hardcoded in ('.host-b.com', '.host-c.es', '.host-a.com'):
         assert hardcoded not in lib, f'no deployment-specific suffix allowed: {hardcoded}'
 

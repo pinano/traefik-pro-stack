@@ -31,8 +31,7 @@ services:
       - 'TARGET= '
       - COOKIE_DYNAMIC_DOMAIN=true
       - ED25519_PRIVATE_KEY_HEX=${ANUBIS_REDIS_PRIVATE_KEY:-}
-      # Now cookie prefix is set based on the domain name
-      #- COOKIE_PREFIX=${ANUBIS_COOKIE_PREFIX:-anubis}
+      # Cookie prefix is now derived from the domain name (COOKIE_DYNAMIC_DOMAIN).
     security_opt:
       - no-new-privileges=true
     volumes:

@@ -5,7 +5,7 @@
 # Implements the unified visual contract for every alert this stack
 # sends to Telegram:
 #
-#   <EMOJI> [Watchdog-Stack] <short_host> · <Short title>
+#   <EMOJI> [Watchdog-Stack] <host> · <Short title>
 #   • <what happened / readable value>
 #   • <key context (severity / service / threshold)>
 #   ↳ <direct action — only when useful>
@@ -17,22 +17,6 @@
 #
 # Sourced (never executed) by the check-*.sh scripts; bind-mounted at
 # /lib-telegram.sh by docker-compose-watchdog.yaml. POSIX sh only (busybox).
-
-# short_host HOST — strip the deployment domain (SERVER_DOMAIN, passed by
-# docker-compose-watchdog.yaml from .env) so alerts read 'host-d' instead of
-# 'host-d.host-g.pinano.org'. Bare domains, foreign hosts and an unset
-# SERVER_DOMAIN pass through untouched.
-short_host() {
-    [ -n "${SERVER_DOMAIN:-}" ] || { printf '%s' "$1"; return; }
-    suffix=".$SERVER_DOMAIN"
-    case "$1" in
-        *"$suffix")
-            stripped="${1%"$suffix"}"
-            [ -n "$stripped" ] && printf '%s' "$stripped" || printf '%s' "$1"
-            ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
 
 # escape_html STRING — escape the characters Telegram's HTML parser treats as
 # markup. Every dynamic value interpolated into a message must pass through
@@ -147,4 +131,7 @@ tg_resolved() {
     tg_event "🟢" "Resolved: ${1}" "Check: <code>$(escape_html "$2")</code> is back to normal"
 }
 
-TG_HOST_SHORT="$(escape_html "$(short_host "${SERVER_DOMAIN:-}")")"
+# The deployment domain (SERVER_DOMAIN) is the per-host identifier in this
+# fleet: the watchdog container has no view of the host's FQDN, so a
+# strip-the-suffix helper never had a valid input. Show the domain verbatim.
+TG_HOST_SHORT="$(escape_html "${SERVER_DOMAIN:-}")"

@@ -55,16 +55,16 @@ if [ "$GRAFANA_ENABLED_VAL" != "false" ]; then
 fi
 
 # Add Watchdog (SSL, DNS, CrowdSec health monitor) if enabled (defaults to false in local, true in staging/prod)
-WATCHDOG_ENABLEDD_VAL="${WATCHDOG_ENABLED:-}"
-if [ -z "$WATCHDOG_ENABLEDD_VAL" ]; then
+WATCHDOG_ENABLED_VAL="${WATCHDOG_ENABLED:-}"
+if [ -z "$WATCHDOG_ENABLED_VAL" ]; then
     if [ "${TRAEFIK_ACME_ENV_TYPE:-local}" = "local" ]; then
-        WATCHDOG_ENABLEDD_VAL="false"
+        WATCHDOG_ENABLED_VAL="false"
     else
-        WATCHDOG_ENABLEDD_VAL="true"
+        WATCHDOG_ENABLED_VAL="true"
     fi
 fi
-WATCHDOG_ENABLEDD_VAL=$(echo "$WATCHDOG_ENABLEDD_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
-if [ "$WATCHDOG_ENABLEDD_VAL" != "false" ]; then
+WATCHDOG_ENABLED_VAL=$(echo "$WATCHDOG_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
+if [ "$WATCHDOG_ENABLED_VAL" != "false" ]; then
     COMPOSE_FILES="$COMPOSE_FILES -f docker-compose-watchdog.yaml"
 fi
 
