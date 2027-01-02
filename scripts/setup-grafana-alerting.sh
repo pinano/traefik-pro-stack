@@ -24,7 +24,6 @@ set -euo pipefail
 # Resolve container dynamically via Docker label or fallback to default pattern
 DETECTED_GRAFANA=$(docker ps --quiet --filter "label=com.docker.compose.project=${PROJECT_NAME:-stack}" --filter "label=com.docker.compose.service=grafana" 2>/dev/null | head -n 1)
 GRAFANA_CONTAINER="${DETECTED_GRAFANA:-${PROJECT_NAME:-stack}-grafana-1}"
-AUTH="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
 CONTACT_POINT_NAME="Telegram"
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -57,10 +56,34 @@ else
 fi
 
 
-# Run a curl command INSIDE the Grafana container (avoids DNS/TLS/Traefik issues)
+# Run a curl command INSIDE the Grafana container (avoids DNS/TLS/Traefik
+# issues). Basic-auth credentials travel in a stdin curl config: nothing
+# secret may appear in argv (readable from ps by anything on the host).
+# curl treats a backslash as an escape inside quoted config values, so both
+# \ and " must be escaped.
 grafana_api() {
-    docker exec "${GRAFANA_CONTAINER}" \
-        curl -sk -u "${AUTH}" "$@"
+    local auth="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
+    auth="${auth//\\/\\\\}"
+    auth="${auth//\"/\\\"}"
+    printf 'user = "%s"\n' "$auth" | docker exec -i "${GRAFANA_CONTAINER}" curl -sk -K - "$@"
+}
+
+# grafana_api_with_body DATA [curl args...] — same transport with a request
+# body: the provisioning payload embeds the bot token, so it joins the stdin
+# config as a data line instead of riding argv in --data-raw. curl's -d
+# strips CR/LF from the body, so the config line stays single-line.
+grafana_api_with_body() {
+    local data="$1"; shift
+    # strip CR/LF first (curl -d semantics), then escape for the config value
+    data="${data//$'\r'/}"
+    data="${data//$'\n'/}"
+    local esc_data="${data//\\/\\\\}"
+    local auth="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
+    auth="${auth//\\/\\\\}"
+    auth="${auth//\"/\\\"}"
+    esc_data="${esc_data//\"/\\\"}"
+    printf 'user = "%s"\ndata = "%s"\n' "$auth" "$esc_data" |
+        docker exec -i "${GRAFANA_CONTAINER}" curl -sk -K - "$@"
 }
 
 # ─── Guard: skip if Grafana is disabled ─────────────────────────────────────
@@ -226,10 +249,9 @@ PYEOF
 if [[ "${CONTACT_POINT_EXISTS}" == "false" ]]; then
     info "Creating '${CONTACT_POINT_NAME}' contact point..."
 
-    RESPONSE=$(grafana_api -X POST \
+    RESPONSE=$(grafana_api_with_body "${PAYLOAD}" -X POST \
         -H "Content-Type: application/json" \
-        "http://localhost:3000/api/v1/provisioning/contact-points" \
-        --data-raw "${PAYLOAD}")
+        "http://localhost:3000/api/v1/provisioning/contact-points")
 
     if echo "${RESPONSE}" | grep -q '"uid"'; then
         success "Contact point created."
@@ -246,10 +268,9 @@ print(next((cp["uid"] for cp in data if cp["name"] == sys.argv[1]), ""))
 
     if [[ -n "${EXISTING_UID}" ]]; then
         info "Updating message template on existing '${CONTACT_POINT_NAME}' (uid: ${EXISTING_UID})..."
-        RESPONSE=$(grafana_api -X PUT \
+        RESPONSE=$(grafana_api_with_body "${PAYLOAD}" -X PUT \
             -H "Content-Type: application/json" \
-            "http://localhost:3000/api/v1/provisioning/contact-points/${EXISTING_UID}" \
-            --data-raw "${PAYLOAD}")
+            "http://localhost:3000/api/v1/provisioning/contact-points/${EXISTING_UID}")
 
         if echo "${RESPONSE}" | grep -qE '"uid"|"message"|^$'; then
             success "Contact point updated."
@@ -270,10 +291,7 @@ if [[ "${CURRENT_RECEIVER}" == "${CONTACT_POINT_NAME}" ]]; then
     info "Notification policy already routes to '${CONTACT_POINT_NAME}' — skipping."
 else
     info "Setting notification policy → '${CONTACT_POINT_NAME}'..."
-    RESPONSE=$(grafana_api -X PUT \
-        -H "Content-Type: application/json" \
-        "http://localhost:3000/api/v1/provisioning/policies" \
-        --data-raw "{
+    POLICY_PAYLOAD="{
             \"receiver\": \"${CONTACT_POINT_NAME}\",
             \"group_by\": [\"alertname\", \"severity\"],
             \"group_wait\": \"30s\",
@@ -295,7 +313,10 @@ else
                     \"repeat_interval\": \"4h\"
                 }
             ]
-        }")
+        }"
+    RESPONSE=$(grafana_api_with_body "${POLICY_PAYLOAD}" -X PUT \
+        -H "Content-Type: application/json" \
+        "http://localhost:3000/api/v1/provisioning/policies")
 
     if echo "${RESPONSE}" | grep -qE '"policies updated"|"receiver"'; then
         success "Notification policy set."

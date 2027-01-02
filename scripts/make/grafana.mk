@@ -11,6 +11,7 @@
 .PHONY: grafana-setup-telegram
 grafana-setup-telegram: ## Configure Grafana Alerting: Telegram contact point + notification policy
 	@PROJECT_NAME=$(PROJECT_NAME) \
+	 GRAFANA_ENABLED=$(GRAFANA_ENABLED) \
 	 DASHBOARD_ADMIN_USER=$(DASHBOARD_ADMIN_USER) \
 	 DASHBOARD_ADMIN_PASSWORD=$(DASHBOARD_ADMIN_PASSWORD) \
 	 WATCHDOG_TELEGRAM_BOT_TOKEN=$(WATCHDOG_TELEGRAM_BOT_TOKEN) \
@@ -37,6 +38,7 @@ grafana-test-alert: ## Send a test Telegram message and evaluate the contact poi
 	@echo ""
 	@echo "🔧 Evaluating the provisioned contact point template via Grafana..."
 	@PROJECT_NAME=$(PROJECT_NAME) \
+	 GRAFANA_ENABLED=$(GRAFANA_ENABLED) \
 	 DASHBOARD_ADMIN_USER=$(DASHBOARD_ADMIN_USER) \
 	 DASHBOARD_ADMIN_PASSWORD=$(DASHBOARD_ADMIN_PASSWORD) \
 	 WATCHDOG_TELEGRAM_BOT_TOKEN=$(WATCHDOG_TELEGRAM_BOT_TOKEN) \

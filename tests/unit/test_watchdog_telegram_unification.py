@@ -169,6 +169,9 @@ def test_grafana_test_alert_evaluates_the_provisioned_template():
     mk = _read('scripts', 'make', 'grafana.mk')
     assert 'test-grafana-template.sh' in mk, \
         'make grafana-test-alert must run the template test'
+    assert mk.count('GRAFANA_ENABLED=$(GRAFANA_ENABLED)') == 2, \
+        'both grafana targets must honor hosts with Grafana disabled ' \
+        '(setup script and template test both skip on GRAFANA_ENABLED=false)'
 
     script = _read('scripts', 'test-grafana-template.sh')
     assert 'notifications.alerting.grafana.app' in script, \
@@ -177,6 +180,8 @@ def test_grafana_test_alert_evaluates_the_provisioned_template():
         'the template test must hit the receiver test endpoint'
     assert 'api.telegram.org' not in script, \
         'the template test must evaluate via Grafana, not send directly'
+    assert '-K -' in script and '--data-raw' not in script and '--data-binary' not in script, \
+        'credentials and body (bot token) must travel in the stdin curl config, never argv'
 
 
 def test_grafana_test_alert_payload_matches_contract():

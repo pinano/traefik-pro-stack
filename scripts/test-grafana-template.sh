@@ -3,7 +3,7 @@
 # Evaluates the LIVE Telegram contact point through Grafana's notification
 # pipeline: posts a synthetic alert to the receiver-test endpoint of the
 # notifications API (/apis/notifications.alerting.grafana.app/v1beta1/
-# namespaces/{ns}/receivers/{uid}/test — the legacy
+# namespaces/{ns}/receivers/{name}/test — the legacy
 # /api/alertmanager/grafana/config/api/v1/receivers/test was removed in
 # Grafana 13). Grafana builds the message with the real text/template and
 # delivers it, so a template using a function the engine does not define
@@ -11,9 +11,19 @@
 # "400 Bad Request: message text is empty") fails HERE instead of silently
 # eating real alerts.
 #
+# Grafana 13 API facts this script encodes (verified live on 13.4.1):
+#   - The legacy provisioning contact-point uid is the INTEGRATION uid; the
+#     test endpoint addresses the receiver by its own metadata.name,
+#     resolved from GET .../receivers by integration uid or spec.title.
+#   - The test body needs the FULL integration object: uid, type, version,
+#     disableResolveMessage and settings including the bot token (stored
+#     secrets are not re-read for the test). secureFields is a GET-time
+#     marker and must not be sent back.
+#   - The body and the basic-auth credentials travel in a stdin curl config:
+#     nothing secret may appear in argv (readable from ps on the host).
+#
 # 'make grafana-test-alert' runs the direct Telegram Bot API check first
-# (bot token + chat id) and then this script (template evaluation). Stored
-# secrets are reused: the bot token is never re-sent.
+# (bot token + chat id) and then this script (template evaluation).
 #
 # Exit codes:
 #   0 — test message delivered (or clean skip: Grafana/Telegram not configured)
@@ -21,7 +31,7 @@
 
 set -euo pipefail
 
-# ─── Guard: skip if Grafana is disabled ─────────────────────────────────────
+# ─── Guard: skip if Grafana is disabled ─────────────────────────────────
 GRAFANA_ENABLED_VAL="${GRAFANA_ENABLED:-true}"
 GRAFANA_ENABLED_VAL=$(echo "$GRAFANA_ENABLED_VAL" | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]')
 if [[ "$GRAFANA_ENABLED_VAL" == "false" ]]; then
@@ -29,7 +39,7 @@ if [[ "$GRAFANA_ENABLED_VAL" == "false" ]]; then
     exit 0
 fi
 
-# ─── Guard: skip if Telegram is not configured ───────────────────────────────
+# ─── Guard: skip if Telegram is not configured ───────────────────────────
 if [[ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" || "${WATCHDOG_TELEGRAM_BOT_TOKEN}" == "REPLACE_ME" ]]; then
     echo "      ✔ Telegram not configured — skipping Grafana template test."
     exit 0
@@ -40,7 +50,6 @@ if ! command -v docker &>/dev/null; then
     exit 1
 fi
 
-AUTH="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
 CONTACT_POINT_NAME="Telegram"
 NS="default"  # notifications-API namespace of the default org
 
@@ -53,58 +62,103 @@ if ! docker inspect --format '{{.State.Running}}' "${GRAFANA_CONTAINER}" 2>/dev/
     exit 1
 fi
 
-# All API calls INSIDE the Grafana container (no DNS/TLS/Traefik dependency)
+# All API calls INSIDE the Grafana container (no DNS/TLS/Traefik dependency).
 grafana_api() {
-    docker exec "${GRAFANA_CONTAINER}" \
-        curl -sk -u "${AUTH}" "$@"
+    # Basic-auth credentials travel in a stdin curl config: nothing secret
+    # may appear in argv. curl treats a backslash as an escape inside quoted
+    # config values, so both \ and " must be escaped.
+    local auth="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
+    auth="${auth//\\/\\\\}"
+    auth="${auth//\"/\\\"}"
+    printf 'user = "%s"\n' "$auth" | docker exec -i "${GRAFANA_CONTAINER}" curl -sk -K - "$@"
 }
 
-# ─── Step 1: find the contact point (legacy provisioning API) ────────────────
-# Its uid is the metadata.name the notifications API addresses it by.
+# grafana_api_post DATA [curl args...] — POST DATA as the request body. Both
+# the credentials and the body (which embeds the bot token) ride the stdin
+# curl config: argv stays secret-free.
+grafana_api_post() {
+    local data="$1"; shift
+    local auth="${DASHBOARD_ADMIN_USER:-admin}:${DASHBOARD_ADMIN_PASSWORD}"
+    local esc_data="${data//\\/\\\\}"
+    auth="${auth//\\/\\\\}"
+    auth="${auth//\"/\\\"}"
+    esc_data="${esc_data//\"/\\\"}"
+    printf 'user = "%s"\ndata = "%s"\n' "$auth" "$esc_data" |
+        docker exec -i "${GRAFANA_CONTAINER}" curl -sk -K - "$@"
+}
+
+# ─── Step 1: the contact point (legacy provisioning API) ─────────────────
+# NOTE: its uid is the INTEGRATION uid in the notifications API, NOT the
+# receiver's metadata.name.
 CP_JSON=$(grafana_api "http://localhost:3000/api/v1/provisioning/contact-points" 2>/dev/null || true)
-RECEIVER_UID=$(python3 -c '
+CP_ITEM=$(python3 -c '
 import sys, json
 try:
     data = json.loads(sys.stdin.read())
 except ValueError:
     data = []
-print(next((cp["uid"] for cp in data if cp.get("name") == sys.argv[1]), ""))
+for cp in data:
+    if cp.get("name") == sys.argv[1]:
+        print(json.dumps(cp))
+        break
 ' "$CONTACT_POINT_NAME" <<< "${CP_JSON:-}")
 
-if [[ -z "${RECEIVER_UID}" ]]; then
+if [[ -z "${CP_ITEM}" ]]; then
     echo "      ❌ Contact point '${CONTACT_POINT_NAME}' not found (or credentials rejected) — run 'make grafana-setup-telegram' first."
     exit 1
 fi
 
-# ─── Step 2: integration uid inside the saved receiver ───────────────────────
-RECEIVER_JSON=$(grafana_api "http://localhost:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/${NS}/receivers/${RECEIVER_UID}" 2>/dev/null || true)
-INTEGRATION_UID=$(python3 -c '
+# ─── Step 2: resolve the receiver (notifications API) �────────────────────
+# The receiver is addressed by its own metadata.name, matched from the
+# receiver list by integration uid (the legacy contact-point uid) or, as a
+# fallback, by spec.title.
+RECEIVERS_JSON=$(grafana_api "http://localhost:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/${NS}/receivers" 2>/dev/null || true)
+RECEIVER_ITEM=$(python3 -c '
 import sys, json
+cp = json.loads(sys.argv[1])
 try:
     data = json.loads(sys.stdin.read())
 except ValueError:
-    sys.exit(0)
-integrations = ((data.get("spec") or {}).get("integrations") or [])
-if integrations:
-    print(integrations[0].get("uid", ""))
-' <<< "${RECEIVER_JSON:-}")
+    data = {}
+items = data.get("items", []) if isinstance(data, dict) else (data or [])
+for r in items:
+    spec = r.get("spec") or {}
+    integ_uids = [i.get("uid") for i in (spec.get("integrations") or [])]
+    if cp["uid"] in integ_uids or spec.get("title") == cp["name"]:
+        print(json.dumps(r))
+        break
+' "$CP_ITEM" <<< "${RECEIVERS_JSON:-}")
 
-if [[ -z "${INTEGRATION_UID}" ]]; then
-    echo "      ❌ Could not read the integration from the notifications API. Response: ${RECEIVER_JSON:-<empty>}"
+if [[ -z "${RECEIVER_ITEM}" ]]; then
+    echo "      ❌ Receiver for '${CONTACT_POINT_NAME}' not found in the notifications API. Response: ${RECEIVERS_JSON:-<empty>}"
     exit 1
 fi
+RECEIVER_NAME=$(python3 -c 'import sys, json; print(json.loads(sys.argv[1])["metadata"]["name"])' "$RECEIVER_ITEM")
 
-# ─── Step 3: evaluate + deliver through Grafana (real template execution) �────
+# ─── Step 3: full integration body, evaluated and delivered by Grafana ────
 DOMAIN="${DOMAIN:-$(grep -E '^DOMAIN=' ./.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')}"
-TEST_BODY=$(RECEIVER_UID="${RECEIVER_UID}" \
-           INTEGRATION_UID="${INTEGRATION_UID}" \
-           DOMAIN="${DOMAIN}" \
-           python3 - <<'PYEOF'
+TEST_BODY=$(CONTACT_POINT="${CP_ITEM}" RECEIVER_ITEM="${RECEIVER_ITEM}" DOMAIN="${DOMAIN}" python3 - <<'PYEOF'
 import json, os
 
+cp = json.loads(os.environ["CONTACT_POINT"])
+receiver = json.loads(os.environ["RECEIVER_ITEM"])
+integrations = (receiver.get("spec") or {}).get("integrations") or []
+version = integrations[0].get("version", "1") if integrations else "1"
+
+# The test endpoint does not fall back to stored secrets: the FULL
+# integration object (bot token included) must be sent. secureFields is a
+# GET-time marker and is dropped.
+integration = {
+    "uid":                   cp["uid"],
+    "type":                  cp["type"],
+    "version":               version,
+    "disableResolveMessage": bool(cp.get("disableResolveMessage", False)),
+    "settings":              dict(cp.get("settings") or {}),
+}
+integration.pop("secureFields", None)
+
 body = {
-    # uid only: stored secrets (the bot token) are reused, never re-sent
-    "integration": {"uid": os.environ["INTEGRATION_UID"]},
+    "integration": integration,
     "alert": {
         "labels": {
             "alertname": "TelegramTemplateTest",
@@ -120,10 +174,9 @@ print(json.dumps(body))
 PYEOF
 )
 
-RESPONSE=$(grafana_api -X POST \
+RESPONSE=$(grafana_api_post "${TEST_BODY}" -X POST \
     -H "Content-Type: application/json" \
-    "http://localhost:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/${NS}/receivers/${RECEIVER_UID}/test" \
-    --data-raw "${TEST_BODY}")
+    "http://localhost:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/${NS}/receivers/${RECEIVER_NAME}/test")
 
 if python3 -c '
 import sys, json
