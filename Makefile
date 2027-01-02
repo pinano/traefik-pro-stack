@@ -89,10 +89,7 @@ CROWDSEC_ENABLED_VAL := $(strip $(shell echo "$(CROWDSEC_ENABLED_VAL)" | tr '[:u
 # Extract and normalize GRAFANA_ENABLED (strip quotes, whitespace, lowercase, defaults to true)
 GRAFANA_ENABLED_VAL := $(strip $(subst ",,$(subst ',,$(GRAFANA_ENABLED))))
 ifeq ($(GRAFANA_ENABLED_VAL),)
-    GRAFANA_ENABLED_VAL := $(strip $(subst ",,$(subst ',,$(GRAFANA_ENABLE))))
-endif
-ifeq ($(GRAFANA_ENABLED_VAL),)
-    GRAFANA_ENABLED_VAL := $(strip $(shell grep -E '^[[:space:]]*GRAFANA_ENABLE(D)?=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]'))
+    GRAFANA_ENABLED_VAL := $(strip $(shell grep -E '^[[:space:]]*GRAFANA_ENABLED=' .env 2>/dev/null | cut -d= -f2- | tr -d '\"'\'' ' | tr '[:upper:]' '[:lower:]'))
 endif
 ifeq ($(GRAFANA_ENABLED_VAL),)
     GRAFANA_ENABLED_VAL := true

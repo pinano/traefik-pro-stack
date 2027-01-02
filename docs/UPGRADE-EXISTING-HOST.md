@@ -43,7 +43,7 @@ make start
 - `start.sh` syncs `.env` with the new `.env.dist` (non-destructive), regenerates
   all configs, and recreates containers whose compose definition changed —
   including traefik, which now joins the `crowdsec` network by default.
-- First boot keeps `CROWDSEC_BOUNCER_ENABLE=false` if it was off. Verify the
+- First boot keeps `CROWDSEC_BOUNCER_ENABLED=false` if it was off. Verify the
   domains answer, then flip it to `true` and `make start` again — same flow
   as a new host ([REPLICATE-NEW-HOST.md](REPLICATE-NEW-HOST.md) §3).
 - If `crowdsec` or `redis` containers were recreated by the upgrade, their
@@ -121,10 +121,10 @@ cd ../traefik && bash scripts/ensure-networks.sh   # edge joins <project>_app
 ## 6. Local development hosts
 
 The same upgrade applies to local dev hosts where CrowdSec and the heavy
-services are disabled (`CROWDSEC_ENABLE=false`,
-`CROWDSEC_BOUNCER_ENABLE=false`, `CROWDSEC_APPSEC_ENABLE=false`,
-`BACKREST_ENABLE=false`, `GRAFANA_ENABLED=false`, `WATCHDOG_ENABLE=false`,
-`PHPMYADMIN_ENABLE=false`, …). Differences:
+services are disabled (`CROWDSEC_ENABLED=false`,
+`CROWDSEC_BOUNCER_ENABLED=false`, `CROWDSEC_APPSEC_ENABLED=false`,
+`BACKREST_ENABLED=false`, `GRAFANA_ENABLED=false`, `WATCHDOG_ENABLED=false`,
+`PHPMYADMIN_ENABLED=false`, …). Differences:
 
 - Skip the bouncer-enablement step entirely: the generated config contains
   no crowdsec middlewares and the audit skips the bouncer invariant

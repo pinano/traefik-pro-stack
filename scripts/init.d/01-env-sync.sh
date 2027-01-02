@@ -45,15 +45,23 @@ migrations = (("GRAFANA_ENABLE", "GRAFANA_ENABLED"),
               ("BACKREST_ENABLE", "BACKREST_ENABLED"),
               ("PHPMYADMIN_ENABLE", "PHPMYADMIN_ENABLED"),
               ("FILEBROWSER_ENABLE", "FILEBROWSER_ENABLED"))
-with open(env_file, "r+", encoding="utf-8") as f:
+with open(env_file, "r+", encoding="utf-8", errors="surrogateescape") as f:
     content = f.read()
     changed = False
     for old, new in migrations:
-        pat = re.compile(rf"^{re.escape(old)}=", re.M)
-        if pat.search(content):
-            content = pat.sub(lambda _: f"{new}=", content)
+        key_pat = re.compile(rf"^{re.escape(old)}=", re.M)
+        line_pat = re.compile(rf"^{re.escape(old)}=.*\n?", re.M)
+        if not key_pat.search(content):
+            continue
+        if re.search(rf"^{re.escape(new)}=", content, re.M):
+            # Both spellings present: keep the explicit new key and drop the
+            # stale legacy line, so the merge cannot resurrect the old value.
+            content = line_pat.sub("", content)
+            print(f"   ♻️ Legacy key {old} removed ({new} already set)")
+        else:
+            content = key_pat.sub(lambda _: f"{new}=", content)
             print(f"   🔄 Migrated legacy key {old} -> {new}")
-            changed = True
+        changed = True
     if changed:
         f.seek(0)
         f.write(content)

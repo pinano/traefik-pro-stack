@@ -38,8 +38,9 @@ ensure_security_tier() {
     fi
 
     # No in-traefik bouncer → the generator needs no pinned IPs. The boot
-    # phases create the security tier on their own.
-    if [ "${crowdsec_enable:-true}" != "true" ] || [ "$bouncer_enable" != "true" ]; then
+    # phases create the security tier on their own. Absent key = compose
+    # default (enabled): only an explicit false skips the self-heal.
+    if [ "${crowdsec_enable:-true}" != "true" ] || [ "$bouncer_enable" = "false" ]; then
         return 0
     fi
 

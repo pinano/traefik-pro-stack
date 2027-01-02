@@ -25,7 +25,7 @@ make start        # or: scripts/initialize-env.sh + start.sh
 - Edit `.env`:
   - `DOMAIN`, `TZ`, `PROJECT_NAME` (container prefix; anything you like —
     scripts derive container names from it automatically).
-  - Leave `CROWDSEC_BOUNCER_ENABLE=false` for the first boot (the default).
+  - Leave `CROWDSEC_BOUNCER_ENABLED=false` for the first boot (the default).
 - Edit `config/domains.csv` with the host's domains.
 
 ## 2. First boot (bouncer off)
@@ -42,7 +42,7 @@ ingestion, host firewall bouncer) — only the in-traefik plugin is off.
 Once the stack is stable:
 
 ```bash
-# in .env: CROWDSEC_BOUNCER_ENABLE=true
+# in .env: CROWDSEC_BOUNCER_ENABLED=true
 make start        # regenerates config (pinned IPs resolved at generation time) + reloads
 ```
 

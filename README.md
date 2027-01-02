@@ -309,9 +309,9 @@ Key variables that affect operation:
 | `DOMAIN` | `mydomain.com` | Root domain for dashboard and alerts |
 | `TRAEFIK_ACME_ENV_TYPE` | `staging` | `staging` (test certs), `production` (real certs), `local` (self-signed) |
 | `TRAEFIK_ACME_EMAIL` | — | Let's Encrypt notification email |
-| `CROWDSEC_ENABLE` | `true` | Master switch for the firewall |
-| `CROWDSEC_BOUNCER_ENABLE` | `false` | In-traefik bouncer plugin. `false` = enforce only via host firewall bouncer + LAPI/UI. Set `true` only after the first boot is stable: the generator pins LAPI/Redis to container IPs resolved at generation time — regenerate config after recreating crowdsec/redis |
-| `CROWDSEC_APPSEC_ENABLE` | `true` | Layer-7 WAF (payload inspection) |
+| `CROWDSEC_ENABLED` | `true` | Master switch for the firewall |
+| `CROWDSEC_BOUNCER_ENABLED` | `false` | In-traefik bouncer plugin. `false` = enforce only via host firewall bouncer + LAPI/UI. Set `true` only after the first boot is stable: the generator pins LAPI/Redis to container IPs resolved at generation time — regenerate config after recreating crowdsec/redis |
+| `CROWDSEC_APPSEC_ENABLED` | `true` | Layer-7 WAF (payload inspection) |
 | `ANUBIS_DIFFICULTY` | `3` | PoW difficulty: 1-2 (instant), 3-4 (recommended), 5 (aggressive) |
 | `TRAEFIK_GLOBAL_RATE_AVG` | `60` | Requests/second per IP |
 | `TRAEFIK_GLOBAL_RATE_BURST` | `120` | Burst bucket per IP |
@@ -324,13 +324,13 @@ Key variables that affect operation:
 | `TRAEFIK_MAX_CONNS_PER_HOST` | `500` | Hard limit of connections to a single backend |
 | `PROMETHEUS_RETENTION_DAYS` | `15` | Metrics history on disk |
 | `PROMETHEUS_MEM_LIMIT` | `1G` | Prometheus RAM cap |
-| `BACKREST_ENABLE` | `true` | Toggle cloud backups |
+| `BACKREST_ENABLED` | `true` | Toggle cloud backups |
 
 Secrets (`DASHBOARD_SECRET_KEY`, `REDIS_PASSWORD`, `CROWDSEC_LAPI_KEY`, `PROMETHEUS_REMOTE_WRITE_TOKEN`, etc.) are **auto-generated on first start** — do not create them manually.
 
 ### CrowdSec AppSec WAF
 
-When `CROWDSEC_APPSEC_ENABLE=true`, the Traefik bouncer forwards request bodies to CrowdSec's AppSec listener on port `7422`. The Coraza engine inspects them against OWASP CRS rulesets. Matches result in immediate `403` + IP ban. The WAF is **fail-open**: if AppSec crashes, traffic continues.
+When `CROWDSEC_APPSEC_ENABLED=true`, the Traefik bouncer forwards request bodies to CrowdSec's AppSec listener on port `7422`. The Coraza engine inspects them against OWASP CRS rulesets. Matches result in immediate `403` + IP ban. The WAF is **fail-open**: if AppSec crashes, traffic continues.
 
 ### Custom Rate-Limit Flood Scenario
 
@@ -547,11 +547,11 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `ANUBIS_DIFFICULTY` | Anubis | `3` | PoW difficulty (1-5). |
 | `ANUBIS_CPU_LIMIT` | Anubis | `0.5` | CPU limit per Anubis instance. |
 | `ANUBIS_MEM_LIMIT` | Anubis | `256M` | Memory limit per Anubis instance (≥ 256M recommended in production). |
-| `CROWDSEC_ENABLE` | CrowdSec | `true` | Master firewall switch. |
-| `CROWDSEC_BOUNCER_ENABLE` | CrowdSec | `false` | Traefik bouncer plugin toggle. `false` keeps LAPI/UI/firewall-bouncer running without the in-traefik plugin (default; enable after first stable boot). |
+| `CROWDSEC_ENABLED` | CrowdSec | `true` | Master firewall switch. |
+| `CROWDSEC_BOUNCER_ENABLED` | CrowdSec | `false` | Traefik bouncer plugin toggle. `false` keeps LAPI/UI/firewall-bouncer running without the in-traefik plugin (default; enable after first stable boot). |
 | `CROWDSEC_UPDATE_INTERVAL` | CrowdSec | `15` | LAPI decision refresh interval (seconds). |
 | `CROWDSEC_ENROLLMENT_KEY` | CrowdSec | — | CrowdSec Console enrollment key. |
-| `CROWDSEC_APPSEC_ENABLE` | CrowdSec | `true` | WAF payload inspector toggle. |
+| `CROWDSEC_APPSEC_ENABLED` | CrowdSec | `true` | WAF payload inspector toggle. |
 | `CROWDSEC_COLLECTIONS` | CrowdSec | — | Space-separated hub collections. |
 | `CROWDSEC_WHITELIST_IPS` | CrowdSec | — | Comma-separated IPs/CIDRs (read-only `.env` fallback; prefer Dashboard / `whitelist.csv`). |
 | `CROWDSEC_CAPTCHA_GRACE_PERIOD` | CrowdSec | `3600` | Seconds after CAPTCHA solve before re-challenge. |
@@ -576,7 +576,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `TRAEFIK_ACME_ENV_TYPE` | Traefik | `staging` | `production`, `staging`, or `local`. |
 | `TRAEFIK_TLS_BATCH_SIZE` | Traefik | `30` | Max domains per ACME request. |
 | `WATCHDOG_TELEGRAM_BOT_TOKEN` | Watchdog | — | Telegram bot token for alerts. |
-| `WATCHDOG_ENABLE` | Watchdog | `true` | Master switch for the watchdog container (`false` in local dev). |
+| `WATCHDOG_ENABLED` | Watchdog | `true` | Master switch for the watchdog container (`false` in local dev). |
 | `WATCHDOG_TELEGRAM_RECIPIENT_ID` | Watchdog | — | Telegram chat/group ID. |
 | `WATCHDOG_CERT_DAYS_WARNING` | Watchdog | `10` | Cert expiry warning threshold (days). |
 | `WATCHDOG_DNS_CHECK_INTERVAL` | Watchdog | `21600` | DNS check interval (seconds). |
@@ -594,7 +594,7 @@ sudo systemctl start crowdsec-firewall-bouncer
 | `DASHBOARD_ANUBIS_SUBDOMAIN` | Dashboard | — | PoW-protect the login page (optional). |
 | `DASHBOARD_ADMIN_USER` | Dashboard | `admin` | SSO username. |
 | `DASHBOARD_ADMIN_PASSWORD` | Dashboard | `password` | SSO password. **Change before production!** |
-| `BACKREST_ENABLE` | Backups | `true` | Toggle Backrest service. |
+| `BACKREST_ENABLED` | Backups | `true` | Toggle Backrest service. |
 | `BACKREST_PROJECTS_DIR` | Backups | `/opt/docker` | Parent directory of Docker projects. |
 | `BACKREST_DB_DUMPS_DIR` | Backups | `/var/backups/incoming` | Incoming SQL dump directory. |
 

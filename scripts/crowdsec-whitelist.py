@@ -413,6 +413,19 @@ def sync_and_apply(
             if cs_id:
                 if _reload_crowdsec(cs_id):
                     print("   ✔ CrowdSec reloaded (SIGHUP) to apply updated whitelist.")
+                    # SIGHUP can kill the AppSec listener permanently (upstream
+                    # #4545) while the LAPI healthcheck stays green — probe and
+                    # self-heal, exactly like restart-internal.sh does after its
+                    # own HUPs.
+                    try:
+                        subprocess.run(
+                            ["bash", str(base_dir / "scripts" / "appsec-self-heal.sh"), cs_id],
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                    except (OSError, subprocess.SubprocessError):
+                        pass
                 else:
                     print(
                         "   ⚠️  Could not send SIGHUP to CrowdSec. Run 'make restart crowdsec' if needed."
@@ -422,13 +435,21 @@ def sync_and_apply(
     # 1. Regenerate Traefik dynamic config (Traefik watches and hot-reloads it)
     gen_script = base_dir / "scripts" / "generate-config.py"
     if gen_script.exists():
-        proc = subprocess.run(
-            [sys.executable, str(gen_script)],
-            cwd=str(base_dir),
-            env=env_vars,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(gen_script)],
+                cwd=str(base_dir),
+                env=env_vars,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+        except subprocess.TimeoutExpired:
+            print(
+                "   ⚠️  generate-config.py timed out after 180s — Traefik config NOT regenerated.",
+                file=sys.stderr,
+            )
+            return 1
         routers_out = (
             base_dir / "config" / "traefik" / "dynamic-config" / "routers-generated.yaml"
         )

@@ -574,7 +574,7 @@ make restart
 The strategy splits responsibility between two independent layers running at different times:
 
 > [!TIP]
-> If you do not need backups in this LXC, set `BACKREST_ENABLE=false` in the `.env` file and the service will not be deployed.
+> If you do not need backups in this LXC, set `BACKREST_ENABLED=false` in the `.env` file and the service will not be deployed.
 
 1.  **LXC Cron (SQL Dumps Generation):** A script run directly in the LXC OS via a cron task generates consistent dumps of all running Docker databases and places them in the directory configured in `BACKREST_DUMPS_DIR`. This script has native access to the LXC's Docker socket. Each container is processed independently: a failure in one does not interrupt the dump of the others.
 2.  **Backrest (Read and upload to cloud):** 15 minutes later, the Backrest scheduler triggers. It reads the already generated dumps from `/userdata/db_dumps` (mounted as **read-only**) and the projects from `/userdata/projects` (also **read-only**). Restic deduplicates and encrypts locally; Rclone uploads the result to the cloud. The Backrest container **does not need access to the Docker socket**.

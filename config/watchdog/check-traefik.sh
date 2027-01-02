@@ -141,6 +141,7 @@ else
         COUNT=$((PREV_COUNT + 1))
         echo "$COUNT" > "$COUNT_FILE"
         LAST_RESTART=$(cat "$RESTART_FILE" 2>/dev/null || echo 0)
+        case "$LAST_RESTART" in ''|*[!0-9]*) LAST_RESTART=0;; esac
         NOW=$(date +%s)
 
         if [ "$UNHEALTHY_THRESHOLD" -gt 0 ] && [ "$COUNT" -ge "$UNHEALTHY_THRESHOLD" ]; then

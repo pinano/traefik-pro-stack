@@ -145,7 +145,7 @@ make start
 | **Error / Fallback Pages** | Nginx (`error-pages`) | Automatic per-domain maintenance page for downed containers & `502–504` errors |
 | **IPS** | CrowdSec | Collaborative IP reputation, behavioral detection |
 | **WAF** | CrowdSec AppSec | Layer-7 inspection (OWASP, virtual patches) |
-| **IPS DB** | PostgreSQL 16 | High-concurrency database for CrowdSec LAPI |
+| **IPS DB** | PostgreSQL 19 | High-concurrency database for CrowdSec LAPI |
 | **Bot Defense** | Anubis | Proof-of-Work challenge via ForwardAuth |
 | **Session Cache** | Redis / Valkey | Anubis PoW sessions + CrowdSec ban cache |
 | **Logs** | Loki | Container log storage and indexing |
