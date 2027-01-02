@@ -385,20 +385,32 @@ echo "   ✅ Services started successfully."
 # bumps) leaves the container reading the OLD inode — the dashboard shows a
 # stale VERSION and the watchdog runs stale checks — while compose sees no
 # config change and silently skips recreation (2026-12-31: seen on the
-# post-rewrite fleet rollout). When HEAD moved since the last boot,
-# force-recreate the affected services; an unchanged HEAD makes this a no-op.
+# post-rewrite fleet rollout). When HEAD — or the bind-mounted .env inode —
+# moved since the last boot, force-recreate the affected services; an
+# unchanged state makes this a no-op.
 HEAD_STAMP="./data/.last-boot-head"
 LAST_HEAD=""
 [ -f "$HEAD_STAMP" ] && LAST_HEAD=$(cat "$HEAD_STAMP" 2>/dev/null)
 CURRENT_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
-if [ -n "$CURRENT_HEAD" ] && [ "$CURRENT_HEAD" != "$LAST_HEAD" ]; then
-    echo "   🔄 Code changed since last boot — recreating single-file bind-mount services..."
+# The dashboard additionally bind-mounts ./.env as a single file: any
+# file-replacing write of .env (the atomic mv of the structure sync after a
+# content change, or a manual atomic-save editor) orphans that mount on the
+# old inode, and the dashboard keeps reading stale values. Track the inode:
+# it moves exactly when the file was replaced, never on in-place edits.
+ENV_INODE_STAMP="./data/.last-boot-env-inode"
+LAST_ENV_INODE=""
+[ -f "$ENV_INODE_STAMP" ] && LAST_ENV_INODE=$(cat "$ENV_INODE_STAMP" 2>/dev/null)
+CURRENT_ENV_INODE=$(stat -c %i ./.env 2>/dev/null || stat -f %i ./.env 2>/dev/null || true)
+if { [ -n "$CURRENT_HEAD" ] && [ "$CURRENT_HEAD" != "$LAST_HEAD" ]; } \
+   || { [ -n "$CURRENT_ENV_INODE" ] && [ "$CURRENT_ENV_INODE" != "$LAST_ENV_INODE" ]; }; then
+    echo "   🔄 Code or .env changed since last boot — recreating single-file bind-mount services..."
     $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate dashboard > /dev/null 2>&1 || true
     if [[ "${WATCHDOG_ENABLED:-true}" != "false" ]]; then
         $COMPOSE_CMD $COMPOSE_FILES up -d --no-deps --force-recreate watchdog > /dev/null 2>&1 || true
     fi
 fi
 [ -n "$CURRENT_HEAD" ] && echo "$CURRENT_HEAD" > "$HEAD_STAMP" 2>/dev/null || true
+[ -n "$CURRENT_ENV_INODE" ] && echo "$CURRENT_ENV_INODE" > "$ENV_INODE_STAMP" 2>/dev/null || true
 
 echo "   🔍 Verifying Core DNS records..."
 CORE_SUBS=("${DASHBOARD_SUBDOMAIN:-dashboard}")
