@@ -67,12 +67,12 @@ if [ -z "${WATCHDOG_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${WATCHDOG_TELEGRAM_RECIPI
 fi
 # Shared Telegram helper (visual contract): escape_html,
 # tg_event/tg_resolved and tg_send with safe truncation + plain-text fallback.
-. /lib-telegram.sh
+. "${WATCHDOG_LIB_TELEGRAM:-/lib-telegram.sh}"
 
 # --- Alert dedup (same policy as check-system.sh) -----------------------------
 # First occurrence pages; repeats are suppressed for WATCHDOG_ALERT_REPEAT_HOURS;
 # clearing the key on the OK path sends a single recovery notice per episode.
-ALERT_STATE_DIR="/tmp/watchdog_alert_state"
+ALERT_STATE_DIR="${WATCHDOG_ALERT_STATE_DIR:-/tmp/watchdog_alert_state}"
 ALERT_REPEAT_S=$(( ${WATCHDOG_ALERT_REPEAT_HOURS:-24} * 3600 ))
 
 alert_key() {
@@ -233,24 +233,61 @@ if [ -n "$DB_CONTAINER_ID" ]; then
     printf '%b\n' "${GREEN}✅ CrowdSec PostgreSQL DB is healthy${NC}"
 fi
 
-# Check LAPI status
-LAPI_STATUS=$(docker exec "$CROWDSEC_CONTAINER" cscli lapi status 2>&1)
-LAPI_EXIT_CODE=$?
+# Check LAPI status.
+#
+# Classification MUST precede any self-heal: under load, cscli fails at the
+# transport layer and CrowdSec v1.8.3 prefixes that with the SAME "failed to
+# authenticate to Local API (LAPI): ..." wording used for real credential
+# errors (2027-01-02, production: a connection-refused during a traffic peak
+# triggered `cscli machines add --force` + a container restart mid-peak).
+# So: retry first (most failures are transient), then classify strictly —
+# transport errors only alert, only unambiguous credential errors self-heal.
+lapi_status() {
+    LAPI_STATUS=$(docker exec "$CROWDSEC_CONTAINER" cscli lapi status 2>&1)
+    LAPI_EXIT_CODE=$?
+}
 
+lapi_status
+LAPI_RETRY=0
+while [ $LAPI_EXIT_CODE -ne 0 ] && [ "$LAPI_RETRY" -lt "${LAPI_RETRY_ATTEMPTS:-2}" ]; do
+    LAPI_RETRY=$((LAPI_RETRY + 1))
+    printf '%b\n' "${YELLOW}⏳ LAPI check failed — retrying ($LAPI_RETRY/${LAPI_RETRY_ATTEMPTS:-2}) in ${LAPI_RETRY_DELAY:-3}s...${NC}"
+    sleep "${LAPI_RETRY_DELAY:-3}"
+    lapi_status
+done
+
+AUTH_ERROR=0
 if [ $LAPI_EXIT_CODE -ne 0 ]; then
-    # Auto-recovery: Check if this is a machine authentication error and try to self-heal
-    if echo "$LAPI_STATUS" | grep -qiE "machine not found|unauthorized|401|incorrect username or password|failed to authenticate"; then
-        printf '%b\n' "${YELLOW}🔧 Self-healing: CrowdSec machine credentials mismatch. Re-registering...${NC}"
-        docker exec "$CROWDSEC_CONTAINER" cscli machines add --auto -f /etc/crowdsec/local_api_credentials.yaml --force >/dev/null 2>&1 || true
-        docker restart "$CROWDSEC_CONTAINER" >/dev/null 2>&1 || true
-        sleep 5
-        LAPI_STATUS=$(docker exec "$CROWDSEC_CONTAINER" cscli lapi status 2>&1)
-        LAPI_EXIT_CODE=$?
-        if [ $LAPI_EXIT_CODE -eq 0 ]; then
-            printf '%b\n' "${GREEN}✅ Self-healing succeeded: CrowdSec machine registered and healthy.${NC}"
-            tg_event "🟡" "CrowdSec: auto-repair completed" \
-                "CrowdSec machine credentials were desynchronized and have been successfully <b>re-registered</b> in the database."
-        fi
+    if echo "$LAPI_STATUS" | grep -qE "dial tcp|connection refused|connection reset|timeout|deadline exceeded|EOF|(^|[^0-9])50[234]([^0-9]|$)"; then
+        # Transport/network failure: the LAPI is unreachable (saturation,
+        # restart in progress, network). Re-registering machines cannot help
+        # and a container restart would worsen a load peak — alert only.
+        printf '%b\n' "${YELLOW}⚠️  LAPI failure looks like a transport/network error, NOT a credential mismatch — skipping credential self-heal.${NC}"
+    elif echo "$LAPI_STATUS" | grep -qiE "machine.*not found|unauthorized|401|incorrect username or password|invalid login"; then
+        AUTH_ERROR=1
+    fi
+fi
+
+if [ "$AUTH_ERROR" = "1" ]; then
+    printf '%b\n' "${YELLOW}🔧 Self-healing: CrowdSec machine credentials mismatch. Re-registering...${NC}"
+    docker exec "$CROWDSEC_CONTAINER" cscli machines add --auto -f /etc/crowdsec/local_api_credentials.yaml --force >/dev/null 2>&1 || true
+    docker restart "$CROWDSEC_CONTAINER" >/dev/null 2>&1 || true
+    # CrowdSec takes ~15-25s to serve again (hub reload + collections + CAPI
+    # pull): poll until the LAPI answers instead of a fixed sleep 5 — the
+    # worst case is 10s settle + 8 polls x 4s = 42s before giving up.
+    sleep "${LAPI_RESTART_SETTLE:-10}"
+    lapi_status
+    LAPI_POLL=0
+    while [ $LAPI_EXIT_CODE -ne 0 ] && [ "$LAPI_POLL" -lt "${LAPI_RESTART_POLL_TRIES:-8}" ]; do
+        LAPI_POLL=$((LAPI_POLL + 1))
+        printf '%b\n' "${YELLOW}⏳ LAPI still starting after re-registration — polling ($LAPI_POLL/${LAPI_RESTART_POLL_TRIES:-8})...${NC}"
+        sleep "${LAPI_RESTART_POLL_DELAY:-4}"
+        lapi_status
+    done
+    if [ $LAPI_EXIT_CODE -eq 0 ]; then
+        printf '%b\n' "${GREEN}✅ Self-healing succeeded: CrowdSec machine registered and healthy.${NC}"
+        tg_event "🟡" "CrowdSec: auto-repair completed" \
+            "CrowdSec machine credentials were desynchronized and have been successfully <b>re-registered</b> in the database."
     fi
 fi
 
@@ -575,7 +612,7 @@ fi
 # -------------------------------------------------------------------------
 # Active CrowdSec Redis Cache Reconciliation (Strategy B)
 # -------------------------------------------------------------------------
-if [ "$CROWDSEC_ENABLED" != "false" ] && [ -n "$REDIS_PASSWORD" ] && [ "$RECONCILER_OK" = "1" ]; then
+if [ "${CROWDSEC_ENABLED:-true}" != "false" ] && [ -n "${REDIS_PASSWORD:-}" ] && [ "$RECONCILER_OK" = "1" ]; then
     echo "🧹 Reconciler: Running cache check against Redis..."
     
     # 1. Locate Redis container

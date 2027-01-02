@@ -30,7 +30,15 @@ def test_lib_telegram_is_sourced_by_every_check():
 
     for script in CHECK_SCRIPTS:
         content = _read('config', 'watchdog', script)
-        assert '. /lib-telegram.sh' in content, f'{script} must source the shared Telegram helper'
+        # Either the bare bind-mount path or the testability knob whose
+        # DEFAULT is that same path (WATCHDOG_LIB_TELEGRAM only exists so the
+        # unit tests can source the repo copy instead of /lib-telegram.sh).
+        sourced = '. /lib-telegram.sh' in content or \
+            '. "${WATCHDOG_LIB_TELEGRAM:-/lib-telegram.sh}"' in content
+        assert sourced, f'{script} must source the shared Telegram helper'
+        assert 'WATCHDOG_LIB_TELEGRAM' not in content or \
+            '${WATCHDOG_LIB_TELEGRAM:-/lib-telegram.sh}' in content, \
+            f'{script}: the lib path override must default to /lib-telegram.sh'
 
 
 def test_no_check_script_sends_telegram_directly():
