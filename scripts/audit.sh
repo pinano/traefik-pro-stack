@@ -466,6 +466,31 @@ $ct"
         warn "CROWDSEC_BOUNCER_ENABLED != true — skipping bouncer middleware invariant"
     fi
 
+    # --- Captcha key health (siteverify probe). The bouncer plugin reads only
+    # the boolean "success" of the provider response and logs failures at Debug
+    # level: a revoked secret turns every captcha remediation into an
+    # unresolvable user-facing loop with zero production-log footprint.
+    # siteverify's error-codes tell both cases apart: dummy token + live
+    # secret -> invalid-input-response (alive); dead/rotated secret ->
+    # invalid-input-secret. Secrets travel via stdin, never argv.
+    if [ -f config/crowdsec/captcha_keys.csv ] && command -v curl >/dev/null 2>&1; then
+        while IFS=, read -r cprov csecret; do
+            [ -n "$cprov" ] || continue
+            case "$cprov" in
+                turnstile) curl_url=https://challenges.cloudflare.com/turnstile/v0/siteverify ;;
+                hcaptcha)  curl_url=https://api.hcaptcha.com/siteverify ;;
+                recaptcha) curl_url=https://www.google.com/recaptcha/api/siteverify ;;
+            esac
+            cdomains=$(awk -F, -v p="$cprov" -v s="$csecret" '{ sub(/\r$/, "") } !/^#/ && NF>=4 && $2==p && $4==s { printf "%s%s", sep, $1; sep=", " }' config/crowdsec/captcha_keys.csv)
+            cresp=$(printf 'secret=%s&response=audit-dummy-probe' "$csecret" | curl -s --max-time 15 --data-binary @- "$curl_url" 2>/dev/null)
+            case "$cresp" in
+                *invalid-input-secret*) bad "Captcha key set DEAD (provider: $cprov, domains: $cdomains) — captcha remediation there is an unresolvable loop for users; update the secret in config/crowdsec/captcha_keys.csv" ;;
+                '') warn "Captcha key set unverifiable (provider: $cprov) — siteverify unreachable from this host" ;;
+                *) ok "Captcha key set alive (provider: $cprov, domains: $cdomains)" ;;
+            esac
+        done < <(awk -F, '{ sub(/\r$/, "") } !/^#/ && NF>=4 && ($2=="turnstile" || $2=="recaptcha" || $2=="hcaptcha") && $4!="" { print $2","$4 }' config/crowdsec/captcha_keys.csv | sort -u)
+    fi
+
     # --- CrowdSec bouncers registered (presence check; watchdog checks staleness)
     cs_container=$(docker ps --format '{{.Names}}' 2>/dev/null | grep 'crowdsec' | grep -Ev 'db|web-ui|exporter' | head -1)
     if [ -n "$cs_container" ]; then

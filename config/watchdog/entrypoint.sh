@@ -47,6 +47,13 @@ else
     echo "⚠️ CrowdSec check is DISABLED."
 fi
 
+# Captcha key health (only when key sets are configured)
+if [ -s /stack-config/crowdsec/captcha_keys.csv ]; then
+    add_cron /check-captcha.sh "${WATCHDOG_CAPTCHA_CHECK_INTERVAL:-21600}"
+else
+    echo "🔄 No captcha key sets — captcha check DISABLED."
+fi
+
 echo "✅ Crontab generated successfully:"
 cat "$CRONTAB_FILE"
 echo ""
