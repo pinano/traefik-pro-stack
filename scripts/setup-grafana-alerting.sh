@@ -152,19 +152,23 @@ fi
 
 # ─── Custom Telegram message template (Go text/template + HTML) ──────────────
 # Unified visual contract, same 3-block structure as the watchdog:
-#   <EMOJI> [Grafana] <short_host> · <alertname>
+#   <EMOJI> [Grafana] <host> · <alertname>
 #   • description / summary
 #   • Severity · Service
 #   ↳ View Alert / Silence links
-# All dynamic fields go through the `html` filter; the deployment domain
-# (DOMAIN from .env) is trimmed so alerts read 'host-d' instead of
-# 'host-d.host-g.pinano.org'. Empty DOMAIN → hosts stay untouched.
+# All dynamic fields go through the `html` filter. The deployment domain
+# (DOMAIN from .env) is trimmed from the host label so alerts read 'host-d'
+# instead of 'host-d.host-g.pinano.org'; empty DOMAIN leaves hosts untouched.
+#
+# The suffix trim uses reReplaceAll: Grafana Alerting's text/template engine
+# defines NO Sprig helpers, and a template calling an unknown function still
+# provisions cleanly but then fails at SEND time — every notification dies
+# with "400 Bad Request: message text is empty" (2026-12-31, all 8 hosts).
+# The host label is guarded against missing values.
 DOMAIN="${DOMAIN:-$(grep -E '^DOMAIN=' ./.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')}"
-TRIM_CHAIN=""
-[ -n "$DOMAIN" ] && TRIM_CHAIN=" | trimSuffix \".${DOMAIN}\""
 read -r -d '' TELEGRAM_TEMPLATE << 'GOTEMPLATE' || true
 {{- $first := index .Alerts 0 -}}
-{{- $host := $first.Labels.host__TRIM_CHAIN__ -}}
+{{- $host := (or $first.Labels.host "unknown")__TRIM_CHAIN__ -}}
 {{- if eq .Status "firing" -}}
   {{- if eq $first.Labels.severity "warning" }}🟠{{ else }}🔴{{ end }} <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>{{ $first.Labels.alertname | html }}</b>
 {{- else }}🟢 <b>[Grafana]</b> <code>{{ $host | html }}</code> · <b>Resolved: {{ $first.Labels.alertname | html }}</b>
@@ -187,8 +191,23 @@ PAYLOAD=$(TELEGRAM_BOT_TOKEN="${WATCHDOG_TELEGRAM_BOT_TOKEN}" \
           TELEGRAM_CHAT_ID="${WATCHDOG_TELEGRAM_RECIPIENT_ID}" \
           TELEGRAM_TEMPLATE="${TELEGRAM_TEMPLATE}" \
           TELEGRAM_CONTACT_NAME="${CONTACT_POINT_NAME}" \
+          DOMAIN="${DOMAIN}" \
           python3 - <<'PYEOF'
-import json, os
+import json, os, re
+
+# Render the deployment-domain suffix trim into the Go template here — not in
+# bash — because bash's ${var//} replacement reinterprets backslashes
+# (version-dependent), while str.replace is literal. The domain is RE2-escaped
+# and its backslashes doubled so the Go string literal unquotes back to the
+# regex: "\\.bogoai\\.com$" evaluates as \.bogoai\.com$
+template = os.environ["TELEGRAM_TEMPLATE"]
+domain = os.environ.get("DOMAIN", "").replace('"', '')
+if domain:
+    go_re = re.escape("." + domain).replace("\\", "\\\\")
+    chain = ' | reReplaceAll "%s$" ""' % go_re
+    template = template.replace("__TRIM_CHAIN__", chain)
+else:
+    template = template.replace("__TRIM_CHAIN__", "")
 
 payload = {
     "name":    os.environ["TELEGRAM_CONTACT_NAME"],
@@ -198,7 +217,7 @@ payload = {
         "bottoken":                 os.environ["TELEGRAM_BOT_TOKEN"],
         "parse_mode":               "HTML",
         "disable_web_page_preview": True,
-        "message":                  os.environ["TELEGRAM_TEMPLATE"],
+        "message":                  template,
     },
     "disableResolveMessage": False,
 }

@@ -18,9 +18,11 @@ grafana-setup-telegram: ## Configure Grafana Alerting: Telegram contact point + 
 	 bash ./scripts/setup-grafana-alerting.sh
 
 ##@help grafana-test-alert
-## Sends a test alert via Telegram to verify that the bot token and chat ID in .env are correct.
+## Sends a test alert via Telegram (bot token + chat ID) and then evaluates the
+## provisioned contact point template through Grafana's notification pipeline,
+## catching text/template errors that the direct API call cannot see.
 .PHONY: grafana-test-alert
-grafana-test-alert: ## Send a test Telegram message to verify bot token and chat ID
+grafana-test-alert: ## Send a test Telegram message and evaluate the contact point template
 	@echo "🧪 Sending test message via Telegram Bot API..."
 	@RESPONSE=$$(curl -sS \
 		-H "Content-Type: application/json" \
@@ -32,3 +34,11 @@ grafana-test-alert: ## Send a test Telegram message to verify bot token and chat
 		echo "  ❌ Failed. Response: $$RESPONSE"; \
 		echo "  Check WATCHDOG_TELEGRAM_BOT_TOKEN and WATCHDOG_TELEGRAM_RECIPIENT_ID in .env"; \
 	fi
+	@echo ""
+	@echo "🔧 Evaluating the provisioned contact point template via Grafana..."
+	@PROJECT_NAME=$(PROJECT_NAME) \
+	 DASHBOARD_ADMIN_USER=$(DASHBOARD_ADMIN_USER) \
+	 DASHBOARD_ADMIN_PASSWORD=$(DASHBOARD_ADMIN_PASSWORD) \
+	 WATCHDOG_TELEGRAM_BOT_TOKEN=$(WATCHDOG_TELEGRAM_BOT_TOKEN) \
+	 DOMAIN=$(DOMAIN) \
+	 bash ./scripts/test-grafana-template.sh

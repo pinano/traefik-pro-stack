@@ -143,13 +143,40 @@ def test_grafana_contact_point_template_is_unified():
     setup = _read('scripts', 'setup-grafana-alerting.sh')
     assert '[Grafana]</b>' in setup
     assert '__TRIM_CHAIN__' in setup, 'trim chain must be rendered from DOMAIN'
-    assert 'trimSuffix' in setup, 'trim chain must use trimSuffix'
+    # Grafana Alerting's text/template engine defines no Sprig helpers: a
+    # template calling an unknown function provisions cleanly but fails at
+    # SEND time, dropping every notification with "400 Bad Request: message
+    # text is empty" (2026-12-31: non-native suffix trim, all 8 hosts).
+    assert 'trimSuffix' not in setup, \
+        'Sprig helpers do not exist in Grafana Alerting templates'
+    assert 'reReplaceAll' in setup, 'the suffix trim must use the native reReplaceAll'
+    assert '(or $first.Labels.host "unknown")' in setup, \
+        'the host label must be guarded against missing values'
     for hardcoded in ('.host-b.com', '.host-c.es', '.host-a.com'):
         assert hardcoded not in setup, f'no deployment-specific suffix allowed: {hardcoded}'
     assert '| html' in setup, 'dynamic fields must go through the html filter'
     assert '"disable_web_page_preview": True' in setup
     assert '"parse_mode":               "HTML"' in setup
     assert '"disableResolveMessage": False' in setup
+
+
+def test_grafana_test_alert_evaluates_the_provisioned_template():
+    """The direct api.telegram.org call never executes the contact point's
+    text/template: a broken template provisioned cleanly and then dropped
+    EVERY notification with '400 Bad Request: message text is empty'
+    (2026-12-31, all 8 hosts). make grafana-test-alert must also run the
+    real template through Grafana's own notification pipeline."""
+    mk = _read('scripts', 'make', 'grafana.mk')
+    assert 'test-grafana-template.sh' in mk, \
+        'make grafana-test-alert must run the template test'
+
+    script = _read('scripts', 'test-grafana-template.sh')
+    assert 'notifications.alerting.grafana.app' in script, \
+        'the template test must go through the Grafana notifications API'
+    assert '/receivers/' in script and '/test' in script, \
+        'the template test must hit the receiver test endpoint'
+    assert 'api.telegram.org' not in script, \
+        'the template test must evaluate via Grafana, not send directly'
 
 
 def test_grafana_test_alert_payload_matches_contract():
