@@ -486,17 +486,19 @@ $ct"
             cresp=$(printf 'secret=%s&response=audit-dummy-probe' "$csecret" | curl -s --max-time 15 --data-binary @- "$curl_url" 2>/dev/null || true)
             case "$cresp" in
                 *invalid-input-secret*|*missing-input-secret*) bad "Captcha key set DEAD (provider: $cprov, domains: $cdomains) — captcha remediation there is an unresolvable loop for users; update the secret in config/crowdsec/captcha_keys.csv" ;;
-                *invalid-input-response*|*invalid-or-already-seen-input-response*|*timeout-or-duplicate*) ok "Captcha key set alive (provider: $cprov, domains: $cdomains)" ;;
+                *invalid-input-response*|*invalid-or-already-seen-response*|*timeout-or-duplicate*) ok "Captcha key set alive (provider: $cprov, domains: $cdomains)" ;;
                 *) warn "Captcha key set unverifiable (provider: $cprov, domains: $cdomains) — unexpected siteverify response (unreachable, 5xx, rate limit?)" ;;
             esac
         done <<EOF
 $(awk -F, '
+    # Strip the CRLF carriage return on the RECORD itself: sub() on a copy of
+    # the line would leave $4 carrying the \r and poison the probe secret.
+    { sub(/\r$/, "") }
     {
-        line = $0; sub(/\r$/, "", line)
         dom = $1; prov = tolower($2); sec = $4
         gsub(/^[ \t]+|[ \t]+$/, "", dom); gsub(/^[ \t]+|[ \t]+$/, "", prov); gsub(/^[ \t]+|[ \t]+$/, "", sec)
     }
-    line !~ /^#/ && dom != "" && (prov == "turnstile" || prov == "recaptcha" || prov == "hcaptcha") && sec != "" {
+    $0 !~ /^[ \t]*#/ && dom != "" && (prov == "turnstile" || prov == "recaptcha" || prov == "hcaptcha") && sec != "" {
         key = prov SUBSEP sec
         if (!(key in seen)) { order[++n] = key; seen[key] = 1 }
         domains[key] = domains[key] (domains[key] ? ", " : "") dom

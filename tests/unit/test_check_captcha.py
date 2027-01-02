@@ -69,6 +69,7 @@ esac
 
 DEAD_SECRET = 'dead-secret-000'
 ALIVE_SECRET = 'alive-secret-111'
+ALIVE_HCAPTCHA_SECRET = 'alive-hcaptcha-secret-222'
 CSV_CONTENT = (
     'root_domain,provider,site_key,secret_key\n'
     'dead-a.com,turnstile,siteA,dead-secret-000\n'
@@ -77,12 +78,19 @@ CSV_CONTENT = (
     # scripts/generate-config.py (strip every column, lowercase provider), so
     # this row groups into the SAME key set as dead-a/dead-b.
     '  dead-c.com , TURNSTILE , siteA , dead-secret-000  \n'
+    # CRLF line ending: the \r must be stripped from the RECORD, or it poisons
+    # the secret sent to siteverify (secret=dead-secret-000\r -> false dead).
+    'dead-crlf.com,turnstile,siteA,dead-secret-000\r\n'
     'alive.com,turnstile,siteC,alive-secret-111\n'
+    # hCaptcha answers replays with invalid-or-already-seen-response (no
+    # -input-): a live hcaptcha key must read as alive, never unverifiable.
+    'hcaptcha-alive.com,hcaptcha,siteH,alive-hcaptcha-secret-222\n'
 )
 
 RESPONSES = {
     DEAD_SECRET: '{"success": false, "error-codes": ["invalid-input-secret"]}',
     ALIVE_SECRET: '{"success": false, "error-codes": ["invalid-input-response"]}',
+    ALIVE_HCAPTCHA_SECRET: '{"success": false, "error-codes": ["invalid-or-already-seen-response"]}',
 }
 
 
@@ -136,18 +144,24 @@ def test_dead_key_alerts_with_domains_and_live_stays_silent(tmp_path):
 
     messages = _telegram_messages(tmp_path)
     assert len(messages) == 1, f'expected exactly one alert, got {len(messages)}'
-    assert 'dead-a.com, dead-b.com, dead-c.com' in messages[0], \
+    assert 'dead-a.com, dead-b.com, dead-c.com, dead-crlf.com' in messages[0], \
         'the alert must name every domain sharing the dead key set (trim + provider lowercase)'
     assert 'invalid-input-secret' in messages[0]
     assert 'alive.com' not in messages[0], 'the live key set must not be part of the alert'
+    assert 'hcaptcha-alive.com' not in messages[0]
 
     # One probe per distinct key set (not per domain row): the dummy-token body
     # appears exactly once per set.
     call_log = (tmp_path / 'curl.log').read_text()
-    assert call_log.count('response=watchdog-dummy-probe') == 2
-    # The secret must travel via stdin, never argv.
+    assert call_log.count('response=watchdog-dummy-probe') == 3
+    # The secret must travel via stdin, never argv...
     assert 'SECRET-IN-ARGV' not in call_log
     assert f'stdin: secret={DEAD_SECRET}&response=watchdog-dummy-probe' in call_log
+    # ...and a CRLF CSV row must not leak its \r into the probe body (a
+    # poisoned secret would get a false invalid-input-secret verdict).
+    assert '\r' not in call_log
+    # The hCaptcha replay code (invalid-or-already-seen-response) reads as alive.
+    assert 'alive (provider: hcaptcha; domains: hcaptcha-alive.com)' in proc.stdout
 
     # The dead key's dedup state is sealed; nothing is sealed for the live one.
     assert len(os.listdir(tmp_path / 'state')) == 1

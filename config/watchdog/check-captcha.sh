@@ -92,12 +92,14 @@ siteverify_url() {
 # Field handling mirrors scripts/generate-config.py: strip every column and
 # lowercase the provider; comment and malformed rows are skipped.
 SETINFO=$(awk -F, '
+    # Strip the CRLF carriage return on the RECORD itself: sub() on a copy of
+    # the line would leave $4 carrying the \r and poison the probe secret.
+    { sub(/\r$/, "") }
     {
-        line = $0; sub(/\r$/, "", line)
         dom = $1; prov = tolower($2); sec = $4
         gsub(/^[ \t]+|[ \t]+$/, "", dom); gsub(/^[ \t]+|[ \t]+$/, "", prov); gsub(/^[ \t]+|[ \t]+$/, "", sec)
     }
-    line !~ /^#/ && dom != "" && (prov == "turnstile" || prov == "recaptcha" || prov == "hcaptcha") && sec != "" {
+    $0 !~ /^[ \t]*#/ && dom != "" && (prov == "turnstile" || prov == "recaptcha" || prov == "hcaptcha") && sec != "" {
         key = prov SUBSEP sec
         if (!(key in seen)) { order[++n] = key; seen[key] = 1 }
         domains[key] = domains[key] (domains[key] ? ", " : "") dom
@@ -131,7 +133,7 @@ while IFS="$(printf '\t')" read -r PROVIDER SECRET DOMAINS; do
                 "provider <code>$(escape_html "$PROVIDER")</code> · domains: $(escape_html "$DOMAINS") — siteverify answered <code>invalid-input-secret</code> (secret revoked, rotated or wrong)" \
                 "every captcha remediation on these domains is an unresolvable loop for users. Fix the secret in <code>config/crowdsec/captcha_keys.csv</code> and run <code>make start</code>."
             ;;
-        *invalid-input-response*|*invalid-or-already-seen-input-response*|*timeout-or-duplicate*)
+        *invalid-input-response*|*invalid-or-already-seen-response*|*timeout-or-duplicate*)
             echo "🟢 Captcha key set alive (provider: $PROVIDER; domains: $DOMAINS)"
             clear_key "$KEY" "$LABEL"
             ;;
